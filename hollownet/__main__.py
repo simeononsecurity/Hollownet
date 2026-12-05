@@ -95,11 +95,32 @@ def _scrape(args) -> int:
 
     from . import scrape
 
-    domains = args.domains or scrape.domains_from(Path(args.list), args.count, args.exclude, args.skip)
-    results = asyncio.run(scrape.scrape(domains, Path(args.packs), args.pages, args.parallel, not args.ignore_robots))
+    domains = args.domains or scrape.domains_from(Path(args.list), args.sites, args.exclude, args.skip)
+    results = asyncio.run(scrape.scrape(
+        domains, Path(args.packs), depth=args.depth, max_pages=args.max_pages, parallel=args.parallel,
+        respect_robots=not args.ignore_robots, max_site_bytes=int(args.max_site_mb * 1e6),
+        max_total_bytes=int(args.max_total_gb * 1e9), site_seconds=int(args.site_minutes * 60),
+        delay=args.delay, refresh=args.refresh))
     good = sum(1 for r in results if r.get("pages"))
-    print(json.dumps({"sites": len(results), "with_pages": good}), file=sys.stderr)
-    return 0 if good else 1
+    summary = {"sites": len(results), "with_pages": good, "pages": sum(r.get("pages", 0) for r in results),
+               "skipped": sum(1 for r in results if r.get("skipped")),
+               "total_gb": round(scrape.folder_bytes(Path(args.packs)) / 1e9, 2)}
+    print(json.dumps(summary), file=sys.stderr)
+    return 0 if good or summary["skipped"] else 1
+
+
+def _plan(args) -> int:
+    from . import plan
+
+    result = plan.build(Path(args.packs), args.mode, args.pool or None)
+    out = Path(args.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(result, indent=1))
+    print(json.dumps({"mode": result["mode"], "pinned_hosts": len(result["hosts"]), "routes": len(result["routes"]),
+                      "out": str(out)}))
+    if args.print_routes:
+        print("\n".join(plan.route_commands(result)))
+    return 0
 
 
 def main(argv=None) -> int:
@@ -147,17 +168,33 @@ def main(argv=None) -> int:
     li.add_argument("--top", type=int, default=1000)
     li.set_defaults(func=_lists)
 
-    sc = sub.add_parser("scrape", help="mirror a few pages per site into packs (needs playwright)")
-    sc.add_argument("domains", nargs="*", help="domains to scrape (default: take them from --list)")
+    sc = sub.add_parser("scrape", aliases=["crawl"],
+                        help="crawl sites into packs: every same-site link, a set number of clicks deep")
+    sc.add_argument("domains", nargs="*", help="domains to crawl (default: take them from --list)")
     sc.add_argument("--list", default="state/lists/merged.csv")
-    sc.add_argument("--count", type=int, default=25, help="how many list entries to scrape")
+    sc.add_argument("--sites", "--count", type=int, default=25, help="number of sites to take from the list")
     sc.add_argument("--skip", type=int, default=0, help="list entries to skip first")
-    sc.add_argument("--pages", type=int, default=4, help="pages per site")
-    sc.add_argument("--parallel", type=int, default=4)
+    sc.add_argument("--depth", type=int, default=3, help="clicks from the start page to follow (default 3)")
+    sc.add_argument("--max-total-gb", type=float, default=20, help="stop when packs/ reaches this size (0: no cap)")
+    sc.add_argument("--max-pages", "--pages", type=int, default=150, help="page cap per site")
+    sc.add_argument("--max-site-mb", type=float, default=300, help="storage cap per site")
+    sc.add_argument("--site-minutes", type=float, default=20, help="time cap per site")
+    sc.add_argument("--delay", type=float, default=0.5, help="seconds between pages of one site")
+    sc.add_argument("--parallel", type=int, default=4, help="sites crawled at once")
+    sc.add_argument("--refresh", action="store_true", help="crawl again sites that already have a pack")
     sc.add_argument("--packs", default="packs")
     sc.add_argument("--exclude", default=None, help="regex of domains to skip (default: adult and gambling terms)")
     sc.add_argument("--ignore-robots", action="store_true")
     sc.set_defaults(func=_scrape)
+
+    pl = sub.add_parser("plan", help="write an address plan from crawled packs")
+    pl.add_argument("--packs", default="packs")
+    pl.add_argument("--mode", choices=["real", "reserved"], default="real",
+                    help="real: crawled hosts keep their public addresses. reserved: test ranges only")
+    pl.add_argument("--pool", action="append", help="pool for hosts without a pinned address (repeatable)")
+    pl.add_argument("--out", default="state/address-plan.json")
+    pl.add_argument("--print-routes", action="store_true", help="print the local route commands for the service host")
+    pl.set_defaults(func=_plan)
 
     c = sub.add_parser("catalog", help="print start URLs as JSON")
     c.set_defaults(func=lambda _a: print(json.dumps(Catalog().export(), indent=1)) or 0)

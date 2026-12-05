@@ -1,4 +1,4 @@
-"""Scraper: render a few pages per site in a headless browser and save a pack.
+"""Crawler: follow every same-site link a set number of clicks deep and save a pack.
 
 Needs the optional dependency: pip install playwright, then
 `playwright install chromium`. Run this on a machine with internet access and
@@ -12,10 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import csv
+from collections import deque
 import hashlib
+import ipaddress
 import json
 import re
 import shutil
+import socket
 import time
 import urllib.robotparser
 from pathlib import Path
@@ -28,7 +31,7 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 DEFAULT_EXCLUDE = r"(porn|xxx|xvideos|xnxx|xhamster|sex|adult|hentai|escort|casino|bet\d|betting|poker|slots)"
 MAX_ASSET = 12 * 1024 * 1024
-MAX_PACK = 150 * 1024 * 1024
+MAX_PACK = 300 * 1024 * 1024
 MIN_PAGE_BYTES = 4000
 MIN_PAGE_LINKS = 3
 KEEP_TYPES = ("text/css", "image/", "font/", "application/font", "application/vnd.ms-fontobject",
@@ -76,25 +79,38 @@ async () => {
 """
 
 
-def _pick_pages(start: str, links: list[str], site: str, count: int, robots) -> list[str]:
-    """Choose a few same-site pages to visit after the start page."""
-    seen, picked = {urldefrag(start)[0].rstrip("/")}, []
+SKIP_PATH = re.compile(r"(login|signin|sign-in|signup|register|account|logout|cart|checkout|auth)", re.I)
+SKIP_EXT = (".pdf", ".zip", ".gz", ".tgz", ".exe", ".dmg", ".msi", ".pkg", ".deb", ".rpm", ".iso", ".apk",
+            ".jpg", ".jpeg", ".png", ".gif", ".svg", ".webp", ".ico", ".mp4", ".webm", ".mov", ".mp3", ".wav",
+            ".xml", ".rss", ".json", ".css", ".js", ".woff", ".woff2", ".ttf", ".doc", ".docx", ".xls", ".xlsx",
+            ".ppt", ".pptx", ".csv", ".txt")
+MAX_QUERY_VARIANTS = 3   # per path, so calendars and filters cannot grow without end
+
+
+def crawlable(links: list[str], site: str, robots=None, query_counts: dict | None = None) -> list[str]:
+    """Filter a page's links down to same-site pages worth visiting, in page order."""
+    out, local = [], set()
+    query_counts = query_counts if query_counts is not None else {}
     for link in links:
         link = urldefrag(link)[0]
         parts = urlsplit(link)
         if parts.scheme != "https" or site_of(parts.hostname or "") != site:
             continue
-        if re.search(r"(login|signin|sign-in|signup|register|account|logout|cart|checkout|auth)", parts.path, re.I):
+        if len(link) > 300 or SKIP_PATH.search(parts.path) or parts.path.lower().endswith(SKIP_EXT):
             continue
-        if link.rstrip("/") in seen or len(link) > 200:
+        key = key_of(link)
+        if key in local:
             continue
+        if parts.query:
+            path_key = key.split("?", 1)[0]
+            if query_counts.get(path_key, 0) >= MAX_QUERY_VARIANTS:
+                continue
+            query_counts[path_key] = query_counts.get(path_key, 0) + 1
         if robots and not robots.can_fetch("*", link):
             continue
-        seen.add(link.rstrip("/"))
-        picked.append(link)
-    picked.sort(key=lambda u: (u.count("/"), len(u)))
-    step = max(1, len(picked) // max(count, 1))
-    return picked[::step][:count]
+        local.add(key)
+        out.append(link)
+    return out
 
 
 def _robots(domain: str):
@@ -106,12 +122,52 @@ def _robots(domain: str):
         return None
 
 
-async def scrape_site(browser, domain: str, out_dir: Path, pages: int = 4, respect_robots: bool = True,
-                      insecure: bool = False, port: int = 443) -> dict:
+class Budget:
+    """Total storage shared by every site of one crawl. Zero means no limit."""
+
+    def __init__(self, limit_bytes: int = 0, used: int = 0):
+        self.limit, self.used = limit_bytes, used
+
+    def add(self, size: int) -> None:
+        self.used += size
+
+    @property
+    def exhausted(self) -> bool:
+        return bool(self.limit) and self.used >= self.limit
+
+
+def folder_bytes(folder: Path) -> int:
+    return sum(f.stat().st_size for f in Path(folder).rglob("*") if f.is_file()) if Path(folder).is_dir() else 0
+
+
+async def _addresses(hosts: set[str]) -> dict:
+    """Public IPv4 addresses the real hosts resolve to, for a lifelike address plan."""
+    loop = asyncio.get_running_loop()
+    found = {}
+    for host in sorted(hosts):
+        try:
+            infos = await asyncio.wait_for(loop.getaddrinfo(host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM), 5)
+            addresses = sorted({info[4][0] for info in infos})
+            if addresses and ipaddress.ip_address(addresses[0]).is_global:
+                found[host] = addresses[:4]
+        except Exception:
+            continue
+    return found
+
+
+async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_pages: int = 4,
+                      max_site_bytes: int = MAX_PACK, budget: Budget | None = None, site_seconds: int = 1200,
+                      delay: float = 0.5, respect_robots: bool = True, insecure: bool = False,
+                      port: int = 443) -> dict:
+    """Crawl one site breadth-first: follow every same-site link down to `depth` clicks.
+
+    Stops at the first cap reached: depth, pages, site storage, total storage, or time.
+    """
     site = site_of(domain)
     folder = out_dir / site
     blobs = folder / "blobs"
     blobs.mkdir(parents=True, exist_ok=True)
+    budget = budget or Budget()
     entries, redirects, total = {}, {}, 0
     robots = await asyncio.to_thread(_robots, domain) if respect_robots else None
     context = await browser.new_context(user_agent=USER_AGENT, viewport={"width": 1366, "height": 900},
@@ -120,14 +176,30 @@ async def scrape_site(browser, domain: str, out_dir: Path, pages: int = 4, respe
     responses = []
     context.on("response", lambda r: responses.append(r))
     page = await context.new_page()
-    result = {"domain": domain, "site": site, "pages": 0, "assets": 0, "bytes": 0, "error": None}
+    result = {"domain": domain, "site": site, "pages": 0, "assets": 0, "bytes": 0, "depth": 0,
+              "stopped": "done", "error": None}
+    started = time.monotonic()
 
     def store(url: str, body: bytes, ctype: str, is_page: bool = False):
         nonlocal total
         digest = hashlib.sha256(body).hexdigest()
-        (blobs / digest).write_bytes(body)
+        target = blobs / digest
+        if not target.exists():
+            target.write_bytes(body)
+            total += len(body)
+            budget.add(len(body))
         entries[key_of(url)] = {"blob": digest, "type": ctype, **({"page": True} if is_page else {})}
-        total += len(body)
+
+    def flush(addresses: dict | None = None):
+        page_keys = [k for k, e in entries.items() if e.get("page")]
+        if not page_keys:
+            return
+        manifest = {"site": site, "start": f"https://{page_keys[0]}", "scraped_at": int(time.time()),
+                    "mode": "snapshot", "entries": entries, "redirects": redirects,
+                    "addresses": addresses or {}}
+        temp = folder / "manifest.json.tmp"
+        temp.write_text(json.dumps(manifest))
+        temp.replace(folder / "manifest.json")
 
     async def visit(url: str) -> list[str]:
         responses.clear()
@@ -154,7 +226,7 @@ async def scrape_site(browser, domain: str, out_dir: Path, pages: int = 4, respe
                 ctype = response.headers.get("content-type", "application/octet-stream")
                 if response.status != 200 or not ctype.startswith(KEEP_TYPES):
                     continue
-                if key_of(response.url) in entries or total > MAX_PACK:
+                if key_of(response.url) in entries or total > max_site_bytes or budget.exhausted:
                     continue
                 body = await response.body()
                 if 0 < len(body) <= MAX_ASSET:
@@ -174,36 +246,80 @@ async def scrape_site(browser, domain: str, out_dir: Path, pages: int = 4, respe
             result["pages"] = 0
             raise RuntimeError("blocked or empty start page, no pack kept")
         final_start = page.url
-        if site_of(urlsplit(final_start).hostname or "") != site:
+        crawl_site = site_of(urlsplit(final_start).hostname or site)
+        if crawl_site != site:
             # The domain forwards to another site. Keep the pack under the name people type.
             redirects[key_of(start)] = final_start
-        for url in _pick_pages(final_start, links, site_of(urlsplit(final_start).hostname or site), pages - 1, robots):
+        seen = {key_of(start), key_of(final_start)}
+        query_counts: dict = {}
+        queue = deque()
+
+        def enqueue(found: list[str], level: int):
+            if level > depth:
+                return
+            for link in crawlable(found, crawl_site, robots, query_counts):
+                if key_of(link) not in seen:
+                    seen.add(key_of(link))
+                    queue.append((link, level))
+
+        enqueue(links, 1)
+        while queue:
+            if result["pages"] >= max_pages:
+                result["stopped"] = "max_pages"
+            elif total >= max_site_bytes:
+                result["stopped"] = "site_storage"
+            elif budget.exhausted:
+                result["stopped"] = "total_storage"
+            elif time.monotonic() - started > site_seconds:
+                result["stopped"] = "time"
+            if result["stopped"] != "done":
+                break
+            url, level = queue.popleft()
+            await asyncio.sleep(delay)
             try:
-                await visit(url)
+                found = await visit(url)
             except Exception:
                 continue
+            seen.add(key_of(page.url))
+            result["depth"] = max(result["depth"], level)
+            enqueue(found, level + 1)
+            if result["pages"] % 20 == 0:
+                flush()
+        result["queued_left"] = len(queue)
     except Exception as error:
         result["error"] = f"{type(error).__name__}: {str(error).splitlines()[0][:160]}"
     finally:
-        await context.close()
-    page_keys = [k for k, e in entries.items() if e.get("page")]
-    if page_keys:
-        manifest = {"site": site, "start": f"https://{page_keys[0]}", "scraped_at": int(time.time()),
-                    "mode": "snapshot", "entries": entries, "redirects": redirects}
-        (folder / "manifest.json").write_text(json.dumps(manifest))
-    else:
-        shutil.rmtree(folder, ignore_errors=True)
-    result.update(assets=len(entries) - len(page_keys), bytes=total if page_keys else 0)
+        try:
+            await context.close()
+        except Exception:
+            pass
+        page_keys = [k for k, e in entries.items() if e.get("page")]
+        if page_keys:
+            flush()
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+        result.update(assets=len(entries) - len(page_keys), bytes=total if page_keys else 0)
+    if result["pages"]:
+        try:
+            flush(await _addresses({k.split("/", 1)[0] for k in entries}))
+        except Exception:
+            pass
     return result
 
 
-async def scrape(domains: list[str], out_dir: Path, pages: int = 4, parallel: int = 4,
-                 respect_robots: bool = True, log=print, browser_args: list[str] | None = None,
-                 executable: str | None = None, insecure: bool = False, port: int = 443) -> list[dict]:
-    """Scrape domains into packs. The last four arguments exist for tests against a local server."""
+async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: int = 4, parallel: int = 4,
+                 respect_robots: bool = True, log=print, max_site_bytes: int = MAX_PACK,
+                 max_total_bytes: int = 0, site_seconds: int = 1200, delay: float = 0.5, refresh: bool = False,
+                 browser_args: list[str] | None = None, executable: str | None = None,
+                 insecure: bool = False, port: int = 443) -> list[dict]:
+    """Crawl domains into packs. The last four arguments exist for tests against a local server.
+
+    Sites with a pack are skipped unless `refresh` is set, so an interrupted crawl resumes.
+    """
     from playwright.async_api import async_playwright
 
     out_dir.mkdir(parents=True, exist_ok=True)
+    budget = Budget(max_total_bytes, folder_bytes(out_dir))
     gate = asyncio.Semaphore(parallel)
     results = []
     async with async_playwright() as play:
@@ -213,12 +329,23 @@ async def scrape(domains: list[str], out_dir: Path, pages: int = 4, parallel: in
 
         async def one(domain):
             async with gate:
-                try:
-                    outcome = await asyncio.wait_for(scrape_site(browser, domain, out_dir, pages, respect_robots, insecure, port), 240)
-                except asyncio.TimeoutError:
-                    outcome = {"domain": domain, "pages": 0, "error": "timeout"}
+                existing = out_dir / site_of(domain) / "manifest.json"
+                if budget.exhausted:
+                    outcome = {"domain": domain, "pages": 0, "skipped": "total_storage"}
+                elif existing.exists() and not refresh:
+                    outcome = {"domain": domain, "pages": 0, "skipped": "have_pack"}
+                else:
+                    if existing.exists():
+                        shutil.rmtree(existing.parent, ignore_errors=True)
+                    try:
+                        outcome = await asyncio.wait_for(
+                            scrape_site(browser, domain, out_dir, depth, max_pages, max_site_bytes, budget,
+                                        site_seconds, delay, respect_robots, insecure, port), site_seconds + 180)
+                    except asyncio.TimeoutError:
+                        outcome = {"domain": domain, "pages": 0, "error": "timeout"}
+                outcome["total_mb"] = round(budget.used / 1e6, 1)
                 results.append(outcome)
-                log(json.dumps(outcome))
+                log(json.dumps(outcome), flush=True)
 
         await asyncio.gather(*(one(d) for d in domains))
         await browser.close()

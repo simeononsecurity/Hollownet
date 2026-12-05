@@ -11,7 +11,7 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 - Web front on ports 80 and 443. One certificate per site, picked by TLS server name, issued on first use from a certificate authority unique to your deployment.
 - DNS responder. Every name resolves to the service, or to a stable per-site address from an address plan.
 - Generated sites. 70 real-world names and 40 invented ones ship in the catalog, each with a category (news, shop, search, video, social, reference, docs, corporate, forum). Any other name gets a generated site too.
-- Mirrored sites. The scraper renders a few pages per site in a headless browser and saves a pack: static page snapshots plus styles, images, and fonts at their original URLs. The service replays packs, including assets on third-party hosts, and picks up new packs without a restart.
+- Mirrored sites. The crawler follows every same-site link a set number of clicks deep in a headless browser and saves a pack: static page snapshots plus styles, images, and fonts at their original URLs. The service replays packs, including assets on third-party hosts, and picks up new packs without a restart.
 - No dead ends. An unmirrored URL of a mirrored site lands on a mirrored page of the same site. Every other URL gets a generated page. A page with too few links gains a related-links block. The `audit` command crawls the service and fails on any dead end.
 - Domain list tool. Fetches public rankings, merges them, and reports where they differ.
 - Container files: a Dockerfile, a compose file, and a second compose file with Caddy in front for HTTP/2 and HTTP/3.
@@ -51,8 +51,42 @@ Run on a machine with internet access. Packs hold other people's content: keep t
 python3 -m pip install playwright && python3 -m playwright install --with-deps chromium
 python3 -m hollownet lists fetch          # Tranco and Majestic into state/lists/
 python3 -m hollownet lists merge --top 1000   # writes merged.csv and merged.diff.json
-python3 -m hollownet scrape --count 40 --pages 4
+python3 -m hollownet crawl --sites 40
 ```
+
+The crawler follows every same-site link, breadth-first, a set number of clicks from the start page. It stops at whichever cap comes first, and a rerun skips sites that already have a pack.
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--sites` | 25 | Number of sites taken from the merged list |
+| `--depth` | 3 | Clicks from the start page to follow |
+| `--max-total-gb` | 20 | Stop when `packs/` reaches this size. 0 removes the cap |
+| `--max-pages` | 150 | Page cap per site |
+| `--max-site-mb` | 300 | Storage cap per site |
+| `--site-minutes` | 20 | Time cap per site |
+| `--parallel` | 4 | Sites crawled at once |
+| `--delay` | 0.5 | Seconds between pages of one site |
+| `--refresh` | off | Crawl again sites that already have a pack |
+
+The whole top 1000, five clicks deep, inside 200 GB:
+
+```sh
+python3 -m hollownet crawl --sites 1000 --depth 5 --max-pages 400 --max-total-gb 200
+```
+
+Depth multiplies fast: a site with 50 links per page has about 125,000 pages three clicks in. The page, storage, and time caps decide how much of that you keep.
+
+## Address plan
+
+Each crawled pack records the public addresses its hosts had. `plan` turns those into an address plan for the DNS responder and for routing:
+
+```sh
+python3 -m hollownet plan --mode real --print-routes      # crawled hosts keep their real addresses
+python3 -m hollownet plan --mode reserved --print-routes  # benchmark ranges only, safe on any network
+python3 -m hollownet serve --state state --address-plan state/address-plan.json
+```
+
+Use `real` mode only on a network with no path to the internet. Run the printed `ip route` commands on the service host so it answers for every planned address.
 
 Any extra ranking saved as `state/lists/<name>.csv` (rows of `rank,domain`) joins the merge. Cloudflare Radar needs an API token, so download that list yourself and save it as `state/lists/radar.csv`.
 
@@ -75,7 +109,8 @@ Both build a local image. Nothing is pushed to a registry. State and packs mount
 | `pki issue [host ...]` | Issue site certificates ahead of time (default: the whole catalog) |
 | `serve` | Run the web front and the DNS responder |
 | `lists fetch`, `lists merge` | Download public domain rankings, merge them, write a difference report |
-| `scrape` | Mirror a few pages per site into `packs/` |
+| `crawl` (alias `scrape`) | Crawl sites into `packs/`, with depth, page, storage, and time caps |
+| `plan` | Write an address plan from crawled packs |
 | `audit` | Crawl a running service over HTTPS and report dead ends, bad assets, and certificate errors |
 | `catalog` | Print start URLs as JSON for a bot driver |
 

@@ -9,7 +9,8 @@ from pathlib import Path
 
 from hollownet import lists, pki
 from hollownet.packs import PackStore, stub_for
-from hollownet.scrape import _pick_pages, domains_from
+from hollownet import plan
+from hollownet.scrape import Budget, crawlable, domains_from
 from hollownet.server import App
 
 
@@ -114,12 +115,47 @@ class Lists(unittest.TestCase):
             self.assertEqual(domains_from(tmp / "x.csv", 5), ["news.com"])
 
 
-class PagePicking(unittest.TestCase):
-    def test_same_site_only_and_no_account_pages(self):
+class Crawling(unittest.TestCase):
+    def test_same_site_pages_only(self):
         links = ["https://shopcart.test/deals", "https://shopcart.test/login", "https://other.test/x",
-                 "http://shopcart.test/plain", "https://www.shopcart.test/a/b#frag", "https://shopcart.test/"]
-        picked = _pick_pages("https://shopcart.test/", links, "shopcart.test", 5, None)
-        self.assertEqual(sorted(picked), ["https://shopcart.test/deals", "https://www.shopcart.test/a/b"])
+                 "http://shopcart.test/plain", "https://www.shopcart.test/a/b#frag", "https://shopcart.test/deals#top",
+                 "https://shopcart.test/manual.pdf", "https://shopcart.test/img/logo.PNG"]
+        self.assertEqual(crawlable(links, "shopcart.test"),
+                         ["https://shopcart.test/deals", "https://www.shopcart.test/a/b"])
+
+    def test_query_variants_are_capped_across_pages(self):
+        counts = {}
+        first = crawlable([f"https://cal.test/day?d={i}" for i in range(10)], "cal.test", None, counts)
+        self.assertEqual(len(first), 3)
+        self.assertEqual(crawlable(["https://cal.test/day?d=99", "https://cal.test/other?x=1"], "cal.test", None, counts),
+                         ["https://cal.test/other?x=1"])
+
+    def test_budget(self):
+        self.assertFalse(Budget(0, 10**12).exhausted)
+        budget = Budget(100, 90)
+        self.assertFalse(budget.exhausted)
+        budget.add(10)
+        self.assertTrue(budget.exhausted)
+
+
+class AddressPlan(unittest.TestCase):
+    def test_real_and_reserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.test").mkdir()
+            (root / "a.test" / "manifest.json").write_text(json.dumps(
+                {"addresses": {"www.a.test": ["93.184.216.34"], "cdn.a.test": ["93.184.216.99"], "lan.a.test": ["10.0.0.5"]}}))
+            real = plan.build(root, "real")
+            self.assertEqual(real["hosts"], {"cdn.a.test": "93.184.216.99", "www.a.test": "93.184.216.34"})
+            self.assertEqual(real["routes"], ["93.184.216.0/24", "198.18.0.0/15"])
+            reserved = plan.build(root, "reserved")
+            self.assertEqual((reserved["hosts"], reserved["routes"]), ({}, ["198.18.0.0/15"]))
+            self.assertEqual(plan.route_commands(reserved), ["ip route replace local 198.18.0.0/15 dev lo"])
+            from hollownet.dns import Resolver
+            (root / "plan.json").write_text(json.dumps(real))
+            resolver = Resolver("10.9.0.2", root / "plan.json")
+            self.assertEqual(str(resolver.address("www.a.test")), "93.184.216.34")
+            self.assertTrue(str(resolver.address("unknown.example")).startswith("198.1"))
 
 
 if __name__ == "__main__":

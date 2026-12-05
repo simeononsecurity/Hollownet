@@ -1,0 +1,13 @@
+# Deployment state: CA keys, issued certificates. Never commit.
+/state/
+# Mirrored site packs hold third-party content. Never commit.
+/packs/
+# Per-checkout notes, deny lists, working files
+/.local/
+__pycache__/
+*.egg-info/
+/build/
+/dist/
+*.key
+*.pem
+*.crt

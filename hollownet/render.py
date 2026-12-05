@@ -1,0 +1,274 @@
+"""Generated pages. Every host and every path returns a page with links.
+
+Pages are a pure function of (seed, host, path, query). The same URL always
+shows the same page, so a bot sees a stable web. Nothing here reads the
+network or the disk.
+"""
+from __future__ import annotations
+
+import hashlib
+import html
+import random
+from urllib.parse import parse_qs, quote, urlsplit
+
+from .catalog import Catalog, Site
+
+GENERAL = (
+    "report update guide review launch plan study market team city region system network "
+    "service project season record budget policy schedule release partner community survey "
+    "program standard archive feature design index summary forecast platform channel"
+).split()
+ADJ = (
+    "new local global quiet rapid steady major early final open shared modern regional "
+    "public private annual daily practical detailed complete compact reliable popular"
+).split()
+VERBS = (
+    "announces expands reviews tests confirms outlines publishes delays opens tracks "
+    "compares explains updates plans measures adopts restores introduces"
+).split()
+TOPICS = {
+    "news": "election council weather transit economy harbor stadium court school hospital storm festival housing energy trade".split(),
+    "shop": "jacket kettle backpack headphones lamp desk blender sneakers monitor tent notebook charger sofa watch cookware".split(),
+    "search": "recipes flights maps translation images weather definitions hotels tutorials prices schedules scores".split(),
+    "video": "documentary tutorial highlights concert trailer interview livestream timelapse walkthrough episode recap vlog".split(),
+    "social": "photos stories groups events friends moments threads polls replies mentions profiles trends".split(),
+    "reference": "history geography biology astronomy architecture language mathematics chemistry music geology medicine".split(),
+    "docs": "installation configuration tutorial reference changelog migration plugins authentication deployment testing packaging".split(),
+    "corporate": "solutions careers investors pricing customers partners security compliance support products research".split(),
+    "forum": "question advice troubleshooting build setup recommendation comparison upgrade tips showcase feedback".split(),
+}
+SECTIONS = {
+    "news": ["World", "Local", "Business", "Technology", "Sports", "Culture", "Opinion"],
+    "shop": ["Deals", "Home", "Electronics", "Outdoors", "Clothing", "Kitchen", "Orders"],
+    "search": ["Images", "News", "Maps", "Videos", "Shopping", "Settings"],
+    "video": ["Trending", "Music", "Gaming", "Learning", "Live", "Channels"],
+    "social": ["Feed", "Explore", "Groups", "Events", "Messages", "Profile"],
+    "reference": ["Featured", "Science", "History", "Places", "People", "Random"],
+    "docs": ["Get started", "Guides", "API", "Examples", "Community", "Releases"],
+    "corporate": ["Products", "Solutions", "Customers", "Company", "Careers", "Contact"],
+    "forum": ["Hot", "New", "Top", "Help", "Showcase", "Rules"],
+}
+FOOTER = ["About", "Help", "Privacy", "Terms", "Contact", "Sitemap"]
+
+
+def _digest(*parts: str) -> int:
+    return int.from_bytes(hashlib.sha256("|".join(parts).encode()).digest()[:8], "big")
+
+
+def _slug(text: str) -> str:
+    return "-".join("".join(ch if ch.isalnum() else " " for ch in text.lower()).split())
+
+
+class Renderer:
+    def __init__(self, catalog: Catalog, https_port: int = 443):
+        self.catalog = catalog
+        self.seed = catalog.seed
+        # Absolute links carry the port only when clients do not use 443.
+        self.port = "" if https_port == 443 else f":{https_port}"
+
+    # ---- text -----------------------------------------------------------
+    def _headline(self, rng: random.Random, category: str) -> str:
+        topic = rng.choice(TOPICS[category])
+        forms = (
+            f"{rng.choice(ADJ)} {topic} {rng.choice(GENERAL)} {rng.choice(VERBS)} {rng.choice(ADJ)} {rng.choice(GENERAL)}",
+            f"{topic} {rng.choice(GENERAL)}: {rng.choice(ADJ)} {rng.choice(GENERAL)} for the {rng.choice(GENERAL)}",
+            f"how the {rng.choice(ADJ)} {topic} {rng.choice(GENERAL)} {rng.choice(VERBS)} a {rng.choice(GENERAL)}",
+        )
+        return rng.choice(forms).capitalize()
+
+    def _sentence(self, rng: random.Random, category: str) -> str:
+        words = [rng.choice(ADJ), rng.choice(TOPICS[category]), rng.choice(GENERAL), rng.choice(VERBS),
+                 "the", rng.choice(ADJ), rng.choice(GENERAL), "for", "the", rng.choice(GENERAL)]
+        if rng.random() < 0.5:
+            words += ["and", rng.choice(VERBS), "a", rng.choice(ADJ), rng.choice(TOPICS[category])]
+        return "The " + " ".join(words) + "."
+
+    def _paragraph(self, rng: random.Random, category: str) -> str:
+        return " ".join(self._sentence(rng, category) for _ in range(rng.randint(3, 7)))
+
+    # ---- links ----------------------------------------------------------
+    def _item_href(self, rng: random.Random, category: str) -> tuple[str, str]:
+        title = self._headline(rng, category)
+        return f"/a/{_slug(title)}-{rng.randrange(10**6):06d}", title
+
+    def _cross(self, rng: random.Random, site: Site, deep: bool = True) -> tuple[str, str]:
+        hosts = self.catalog.hosts
+        other = self.catalog.lookup(rng.choice(hosts))
+        if other.host == site.host:
+            other = self.catalog.lookup(hosts[(hosts.index(other.host) + 1) % len(hosts)])
+        if deep and rng.random() < 0.6:
+            sub = random.Random(_digest(self.seed, other.host, str(rng.randrange(40))))
+            path, title = self._item_href(sub, other.category)
+            return f"https://{other.host}{self.port}{path}", f"{title} ({other.title})"
+        return f"https://{other.host}{self.port}/", other.title
+
+    def _img(self, rng: random.Random, site: Site, w: int, h: int) -> str:
+        base = f"https://cdn.{site.host}{self.port}" if _digest(self.seed, site.host, "cdn") % 2 else ""
+        return f'<img src="{base}/_hn/img/{rng.randrange(10**8):08d}.svg?w={w}&amp;h={h}" width="{w}" height="{h}" alt="" loading="lazy">'
+
+    # ---- blocks ---------------------------------------------------------
+    def _cards(self, rng, site, count, price=False, video=False) -> str:
+        out = []
+        for _ in range(count):
+            href, title = self._item_href(rng, site.category)
+            meta = f"${rng.randint(5, 900)}.{rng.randint(0, 99):02d}" if price else (
+                f"{rng.randint(1, 59)}:{rng.randint(0, 59):02d} · {rng.randint(1, 900)}K views" if video
+                else f"{rng.randint(1, 23)} hours ago · {rng.randint(2, 400)} comments")
+            out.append(
+                f'<article class="card"><a href="{href}">{self._img(rng, site, 320, 180)}'
+                f"<h3>{html.escape(title)}</h3></a><p class=\"meta\">{meta}</p></article>"
+            )
+        return '<div class="grid">' + "".join(out) + "</div>"
+
+    def _list(self, rng, site, count, cross=False) -> str:
+        rows = []
+        for _ in range(count):
+            href, title = self._cross(rng, site) if cross else self._item_href(rng, site.category)
+            shown = href.split("//")[-1] if cross else site.host + href
+            rows.append(
+                f'<li><a href="{href}">{html.escape(title)}</a><br><span class="meta">{html.escape(shown[:70])}</span>'
+                f"<p>{self._sentence(rng, site.category)}</p></li>"
+            )
+        return '<ol class="results">' + "".join(rows) + "</ol>"
+
+    def _around(self, rng, site, count=6) -> str:
+        links = "".join(f'<li><a href="{h}">{html.escape(t)}</a></li>' for h, t in
+                        (self._cross(rng, site) for _ in range(count)))
+        return f'<aside><h2>Around the web</h2><ul>{links}</ul></aside>'
+
+    def _search_form(self, site: Site, value: str = "") -> str:
+        return (f'<form class="search" action="/search" method="get"><input name="q" value="{html.escape(value, True)}" '
+                f'placeholder="Search {html.escape(site.title)}"><button>Search</button></form>')
+
+    # ---- pages ----------------------------------------------------------
+    def page(self, host: str, target: str) -> tuple[str, str]:
+        """Return (html, kind) for a request target such as /a/x?y=1."""
+        site = self.catalog.lookup(host)
+        parts = urlsplit(target)
+        path = parts.path or "/"
+        query = parse_qs(parts.query).get("q", [""])[0][:200]
+        rng = random.Random(_digest(self.seed, site.host, path, query))
+        cat = site.category
+        if path == "/search" or (cat == "search" and query):
+            kind, heading = "search", f"Results for {query or 'everything'}"
+            main = self._search_form(site, query) + self._list(rng, site, rng.randint(8, 12), cross=True)
+        elif path == "/":
+            kind, heading = "home", site.title
+            main = self._home(rng, site)
+        elif path.startswith("/s/"):
+            kind = "section"
+            heading = path[3:].replace("-", " ").strip("/").title() or "Section"
+            main = (self._cards(rng, site, rng.randint(6, 12), price=cat == "shop", video=cat == "video")
+                    if cat in ("shop", "video", "social") else self._list(rng, site, rng.randint(8, 14)))
+        else:
+            kind = "item"
+            heading = path.rstrip("/").split("/")[-1].rsplit(".", 1)[0]
+            heading = " ".join(w for w in heading.replace("_", "-").split("-") if not w.isdigit()).capitalize() \
+                or self._headline(rng, cat)
+            main = self._item(rng, site)
+        return self._shell(site, heading, main + self._around(rng, site), path), kind
+
+    def _home(self, rng, site) -> str:
+        cat = site.category
+        if cat == "search":
+            chips = "".join(f'<a class="chip" href="/search?q={quote(t)}">{t}</a>' for t in rng.sample(TOPICS[cat], 6))
+            return f'<div class="hero center">{self._search_form(site)}<p>{chips}</p></div>' + self._list(rng, site, 5, cross=True)
+        if cat == "corporate":
+            href, title = self._item_href(rng, cat)
+            return (f'<div class="hero">{self._img(rng, site, 960, 320)}<h2>{html.escape(self._headline(rng, cat))}</h2>'
+                    f'<p>{self._paragraph(rng, cat)}</p><a class="button" href="{href}">Learn more</a></div>'
+                    + self._cards(rng, site, 6))
+        if cat in ("shop", "video", "social"):
+            return self._search_form(site) + self._cards(rng, site, rng.randint(9, 15), price=cat == "shop", video=cat == "video")
+        if cat in ("forum", "docs", "reference"):
+            return self._search_form(site) + f"<p>{self._paragraph(rng, cat)}</p>" + self._list(rng, site, rng.randint(10, 16))
+        href, title = self._item_href(rng, cat)
+        lead = (f'<div class="hero"><a href="{href}">{self._img(rng, site, 960, 400)}<h2>{html.escape(title)}</h2></a>'
+                f"<p>{self._paragraph(rng, cat)}</p></div>")
+        return lead + self._cards(rng, site, rng.randint(6, 12))
+
+    def _item(self, rng, site) -> str:
+        cat = site.category
+        body = []
+        if cat == "shop":
+            body.append(f'<p class="price">${rng.randint(5, 900)}.{rng.randint(0, 99):02d}</p>'
+                        f'<a class="button" href="/s/orders">Add to cart</a>')
+        body.append(self._img(rng, site, 960, 420))
+        for i in range(rng.randint(3, 9)):
+            if cat in ("reference", "docs") and i:
+                body.append(f"<h2>{html.escape(self._headline(rng, cat))}</h2>")
+            text = self._paragraph(rng, cat)
+            if rng.random() < 0.5:
+                href, title = self._cross(rng, site) if rng.random() < 0.4 else self._item_href(rng, cat)
+                text += f' <a href="{href}">{html.escape(title)}</a>.'
+            body.append(f"<p>{text}</p>")
+        related = "<h2>Related</h2>" + self._cards(rng, site, rng.randint(3, 6), price=cat == "shop", video=cat == "video")
+        return '<div class="article">' + "".join(body) + "</div>" + related
+
+    def _shell(self, site: Site, heading: str, main: str, path: str) -> str:
+        hue = _digest(self.seed, site.host, "hue") % 360
+        nav = "".join(f'<a href="/s/{_slug(s)}">{s}</a>' for s in SECTIONS[site.category])
+        foot = "".join(f'<a href="/s/{_slug(s)}">{s}</a>' for s in FOOTER)
+        title = html.escape(site.title)
+        head = html.escape(heading)
+        return (
+            "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+            f"<title>{head} | {title}</title>"
+            f'<link rel="stylesheet" href="/_hn/site.css?h={hue}&amp;c={site.category}">'
+            f'<link rel="icon" href="/favicon.ico"><script src="/_hn/site.js" defer></script></head>'
+            f'<body class="cat-{site.category}"><header><a class="brand" href="/">{title}</a><nav>{nav}</nav></header>'
+            f"<main><h1>{head}</h1>{main}</main>"
+            f"<footer><nav>{foot}</nav><p>{title}. Simulated content for an isolated lab network.</p></footer>"
+            "</body></html>"
+        )
+
+
+def css(hue: int, category: str) -> str:
+    serif = category in ("news", "reference")
+    font = "Georgia, 'Times New Roman', serif" if serif else "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
+    dark = category == "video"
+    bg, fg, panel = ("#101114", "#eceef2", "#1b1d22") if dark else ("#f7f7f5", "#1c1d21", "#ffffff")
+    return f"""
+:root{{--a:hsl({hue} 70% 42%);--a2:hsl({(hue + 40) % 360} 65% 52%);--bg:{bg};--fg:{fg};--panel:{panel}}}
+*{{box-sizing:border-box}}body{{margin:0;font:16px/1.55 {font};background:var(--bg);color:var(--fg)}}
+header{{display:flex;gap:24px;align-items:center;flex-wrap:wrap;padding:12px 24px;background:var(--a);color:#fff;position:sticky;top:0}}
+header a{{color:#fff;text-decoration:none}}.brand{{font-weight:800;font-size:22px;letter-spacing:-.5px}}
+header nav{{display:flex;gap:16px;flex-wrap:wrap;font-size:14px}}
+main{{max-width:1100px;margin:0 auto;padding:24px}}h1{{font-size:30px;line-height:1.2}}
+a{{color:var(--a)}}img{{max-width:100%;height:auto;border-radius:8px;display:block}}
+.grid{{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:18px}}
+.card{{background:var(--panel);border-radius:10px;padding:10px;box-shadow:0 1px 3px #0002}}
+.card a{{text-decoration:none;color:inherit}}.card h3{{font-size:16px;margin:8px 0 4px}}
+.meta{{color:#7a7d85;font-size:13px;margin:0}}.price{{font-size:26px;font-weight:700;color:var(--a2)}}
+.hero{{background:var(--panel);border-radius:12px;padding:20px;margin-bottom:24px}}.center{{text-align:center;padding:60px 20px}}
+.button,button{{display:inline-block;background:var(--a2);color:#fff;border:0;border-radius:6px;padding:10px 18px;text-decoration:none;font:inherit;cursor:pointer}}
+.search{{display:flex;gap:8px;margin:0 0 20px}}.search input{{flex:1;padding:10px 14px;border:1px solid #bbb;border-radius:6px;font:inherit}}
+.chip{{display:inline-block;margin:4px;padding:4px 12px;border:1px solid var(--a);border-radius:99px;text-decoration:none}}
+.results{{padding-left:20px}}.results li{{margin-bottom:16px}}.results p{{margin:4px 0 0}}
+.article{{background:var(--panel);border-radius:12px;padding:24px;max-width:780px}}
+aside{{margin-top:32px;padding:16px 20px;border-left:4px solid var(--a2);background:var(--panel)}}aside h2{{margin-top:0;font-size:18px}}
+footer{{padding:24px;text-align:center;font-size:13px;color:#7a7d85}}footer nav a{{margin:0 8px}}
+"""
+
+
+JS = "document.documentElement.dataset.ready='1';\n"
+
+
+def svg(seed: str, name: str, w: int, h: int) -> str:
+    rng = random.Random(_digest(seed, name))
+    w, h = max(16, min(w, 1920)), max(16, min(h, 1080))
+    hue = rng.randrange(360)
+    shapes = []
+    for _ in range(rng.randint(4, 9)):
+        color = f"hsl({(hue + rng.randrange(-60, 60)) % 360} {rng.randint(45, 80)}% {rng.randint(35, 70)}%)"
+        if rng.random() < 0.5:
+            shapes.append(f'<circle cx="{rng.randrange(w)}" cy="{rng.randrange(h)}" r="{rng.randrange(h // 8 + 1, h // 2 + 2)}" fill="{color}" opacity=".7"/>')
+        else:
+            x, y = rng.randrange(w), rng.randrange(h)
+            shapes.append(f'<rect x="{x}" y="{y}" width="{rng.randrange(w // 6 + 1, w // 2 + 2)}" height="{rng.randrange(h // 6 + 1, h // 2 + 2)}" '
+                          f'fill="{color}" opacity=".65" transform="rotate({rng.randrange(-30, 30)} {x} {y})"/>')
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}">'
+            f'<defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl({hue} 60% 30%)"/>'
+            f'<stop offset="1" stop-color="hsl({(hue + 50) % 360} 70% 60%)"/></linearGradient></defs>'
+            f'<rect width="{w}" height="{h}" fill="url(#g)"/>{"".join(shapes)}</svg>')

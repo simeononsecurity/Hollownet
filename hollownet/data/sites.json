@@ -1,0 +1,664 @@
+{
+ "sites": [
+  {
+   "host": "google.com",
+   "title": "Google",
+   "category": "search",
+   "real": true
+  },
+  {
+   "host": "bing.com",
+   "title": "Bing",
+   "category": "search",
+   "real": true
+  },
+  {
+   "host": "duckduckgo.com",
+   "title": "DuckDuckGo",
+   "category": "search",
+   "real": true
+  },
+  {
+   "host": "yahoo.com",
+   "title": "Yahoo",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "baidu.com",
+   "title": "Baidu",
+   "category": "search",
+   "real": true
+  },
+  {
+   "host": "yandex.com",
+   "title": "Yandex",
+   "category": "search",
+   "real": true
+  },
+  {
+   "host": "youtube.com",
+   "title": "YouTube",
+   "category": "video",
+   "real": true
+  },
+  {
+   "host": "vimeo.com",
+   "title": "Vimeo",
+   "category": "video",
+   "real": true
+  },
+  {
+   "host": "twitch.tv",
+   "title": "Twitch",
+   "category": "video",
+   "real": true
+  },
+  {
+   "host": "netflix.com",
+   "title": "Netflix",
+   "category": "video",
+   "real": true
+  },
+  {
+   "host": "dailymotion.com",
+   "title": "Dailymotion",
+   "category": "video",
+   "real": true
+  },
+  {
+   "host": "facebook.com",
+   "title": "Facebook",
+   "category": "social",
+   "real": true
+  },
+  {
+   "host": "instagram.com",
+   "title": "Instagram",
+   "category": "social",
+   "real": true
+  },
+  {
+   "host": "x.com",
+   "title": "X",
+   "category": "social",
+   "real": true
+  },
+  {
+   "host": "linkedin.com",
+   "title": "LinkedIn",
+   "category": "social",
+   "real": true
+  },
+  {
+   "host": "pinterest.com",
+   "title": "Pinterest",
+   "category": "social",
+   "real": true
+  },
+  {
+   "host": "tumblr.com",
+   "title": "Tumblr",
+   "category": "social",
+   "real": true
+  },
+  {
+   "host": "reddit.com",
+   "title": "Reddit",
+   "category": "forum",
+   "real": true
+  },
+  {
+   "host": "quora.com",
+   "title": "Quora",
+   "category": "forum",
+   "real": true
+  },
+  {
+   "host": "stackoverflow.com",
+   "title": "Stack Overflow",
+   "category": "forum",
+   "real": true
+  },
+  {
+   "host": "stackexchange.com",
+   "title": "Stack Exchange",
+   "category": "forum",
+   "real": true
+  },
+  {
+   "host": "news.ycombinator.com",
+   "title": "Hacker News",
+   "category": "forum",
+   "real": true
+  },
+  {
+   "host": "wikipedia.org",
+   "title": "Wikipedia",
+   "category": "reference",
+   "real": true
+  },
+  {
+   "host": "britannica.com",
+   "title": "Britannica",
+   "category": "reference",
+   "real": true
+  },
+  {
+   "host": "imdb.com",
+   "title": "IMDb",
+   "category": "reference",
+   "real": true
+  },
+  {
+   "host": "archive.org",
+   "title": "Internet Archive",
+   "category": "reference",
+   "real": true
+  },
+  {
+   "host": "weather.com",
+   "title": "The Weather Channel",
+   "category": "reference",
+   "real": true
+  },
+  {
+   "host": "amazon.com",
+   "title": "Amazon",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "ebay.com",
+   "title": "eBay",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "walmart.com",
+   "title": "Walmart",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "etsy.com",
+   "title": "Etsy",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "target.com",
+   "title": "Target",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "bestbuy.com",
+   "title": "Best Buy",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "aliexpress.com",
+   "title": "AliExpress",
+   "category": "shop",
+   "real": true
+  },
+  {
+   "host": "cnn.com",
+   "title": "CNN",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "bbc.com",
+   "title": "BBC",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "bbc.co.uk",
+   "title": "BBC",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "nytimes.com",
+   "title": "The New York Times",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "theguardian.com",
+   "title": "The Guardian",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "reuters.com",
+   "title": "Reuters",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "apnews.com",
+   "title": "AP News",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "washingtonpost.com",
+   "title": "The Washington Post",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "espn.com",
+   "title": "ESPN",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "forbes.com",
+   "title": "Forbes",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "bloomberg.com",
+   "title": "Bloomberg",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "microsoft.com",
+   "title": "Microsoft",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "apple.com",
+   "title": "Apple",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "adobe.com",
+   "title": "Adobe",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "ibm.com",
+   "title": "IBM",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "oracle.com",
+   "title": "Oracle",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "cisco.com",
+   "title": "Cisco",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "intel.com",
+   "title": "Intel",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "salesforce.com",
+   "title": "Salesforce",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "zoom.us",
+   "title": "Zoom",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "paypal.com",
+   "title": "PayPal",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "github.com",
+   "title": "GitHub",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "gitlab.com",
+   "title": "GitLab",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "python.org",
+   "title": "Python",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "mozilla.org",
+   "title": "Mozilla",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "developer.mozilla.org",
+   "title": "MDN Web Docs",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "docker.com",
+   "title": "Docker",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "kubernetes.io",
+   "title": "Kubernetes",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "debian.org",
+   "title": "Debian",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "ubuntu.com",
+   "title": "Ubuntu",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "w3.org",
+   "title": "W3C",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "wordpress.org",
+   "title": "WordPress",
+   "category": "docs",
+   "real": true
+  },
+  {
+   "host": "medium.com",
+   "title": "Medium",
+   "category": "news",
+   "real": true
+  },
+  {
+   "host": "office.com",
+   "title": "Microsoft 365",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "live.com",
+   "title": "Outlook",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "dropbox.com",
+   "title": "Dropbox",
+   "category": "corporate",
+   "real": true
+  },
+  {
+   "host": "harborline-news.com",
+   "title": "Harborline News",
+   "category": "news",
+   "real": false
+  },
+  {
+   "host": "the-daily-meridian.com",
+   "title": "The Daily Meridian",
+   "category": "news",
+   "real": false
+  },
+  {
+   "host": "northgate-tribune.com",
+   "title": "Northgate Tribune",
+   "category": "news",
+   "real": false
+  },
+  {
+   "host": "quillpost.net",
+   "title": "Quillpost",
+   "category": "news",
+   "real": false
+  },
+  {
+   "host": "civicledger.org",
+   "title": "Civic Ledger",
+   "category": "news",
+   "real": false
+  },
+  {
+   "host": "fieldnotes-weekly.com",
+   "title": "Fieldnotes Weekly",
+   "category": "news",
+   "real": false
+  },
+  {
+   "host": "brightcart-market.com",
+   "title": "Brightcart",
+   "category": "shop",
+   "real": false
+  },
+  {
+   "host": "oakandiron-supply.com",
+   "title": "Oak and Iron Supply",
+   "category": "shop",
+   "real": false
+  },
+  {
+   "host": "pantrylane.com",
+   "title": "Pantry Lane",
+   "category": "shop",
+   "real": false
+  },
+  {
+   "host": "voltshelf.com",
+   "title": "Voltshelf",
+   "category": "shop",
+   "real": false
+  },
+  {
+   "host": "threadhaven.com",
+   "title": "Threadhaven",
+   "category": "shop",
+   "real": false
+  },
+  {
+   "host": "trailpost-outfitters.com",
+   "title": "Trailpost Outfitters",
+   "category": "shop",
+   "real": false
+  },
+  {
+   "host": "findarrow.com",
+   "title": "Findarrow",
+   "category": "search",
+   "real": false
+  },
+  {
+   "host": "lookwell.net",
+   "title": "Lookwell",
+   "category": "search",
+   "real": false
+  },
+  {
+   "host": "seekharbor.com",
+   "title": "Seekharbor",
+   "category": "search",
+   "real": false
+  },
+  {
+   "host": "reelnest.tv",
+   "title": "Reelnest",
+   "category": "video",
+   "real": false
+  },
+  {
+   "host": "clipharbor.com",
+   "title": "Clipharbor",
+   "category": "video",
+   "real": false
+  },
+  {
+   "host": "streamfold.com",
+   "title": "Streamfold",
+   "category": "video",
+   "real": false
+  },
+  {
+   "host": "chatterbay.com",
+   "title": "Chatterbay",
+   "category": "social",
+   "real": false
+  },
+  {
+   "host": "looplane.com",
+   "title": "Looplane",
+   "category": "social",
+   "real": false
+  },
+  {
+   "host": "friendfield.net",
+   "title": "Friendfield",
+   "category": "social",
+   "real": false
+  },
+  {
+   "host": "askthegrove.com",
+   "title": "Ask the Grove",
+   "category": "forum",
+   "real": false
+  },
+  {
+   "host": "tinkerboard-forum.com",
+   "title": "Tinkerboard Forum",
+   "category": "forum",
+   "real": false
+  },
+  {
+   "host": "homelab-commons.org",
+   "title": "Homelab Commons",
+   "category": "forum",
+   "real": false
+  },
+  {
+   "host": "gardenbench-talk.com",
+   "title": "Gardenbench Talk",
+   "category": "forum",
+   "real": false
+  },
+  {
+   "host": "openalmanac.org",
+   "title": "Open Almanac",
+   "category": "reference",
+   "real": false
+  },
+  {
+   "host": "factharbor.org",
+   "title": "Factharbor",
+   "category": "reference",
+   "real": false
+  },
+  {
+   "host": "atlasfolio.com",
+   "title": "Atlasfolio",
+   "category": "reference",
+   "real": false
+  },
+  {
+   "host": "skycast-weather.com",
+   "title": "Skycast Weather",
+   "category": "reference",
+   "real": false
+  },
+  {
+   "host": "ferrostack.dev",
+   "title": "Ferrostack",
+   "category": "docs",
+   "real": false
+  },
+  {
+   "host": "pipewright.io",
+   "title": "Pipewright",
+   "category": "docs",
+   "real": false
+  },
+  {
+   "host": "lumenkit.dev",
+   "title": "Lumenkit",
+   "category": "docs",
+   "real": false
+  },
+  {
+   "host": "quartzdb.org",
+   "title": "QuartzDB",
+   "category": "docs",
+   "real": false
+  },
+  {
+   "host": "northwind-freight.com",
+   "title": "Northwind Freight",
+   "category": "corporate",
+   "real": false
+  },
+  {
+   "host": "calder-bank.com",
+   "title": "Calder Bank",
+   "category": "corporate",
+   "real": false
+  },
+  {
+   "host": "meridian-health-group.com",
+   "title": "Meridian Health Group",
+   "category": "corporate",
+   "real": false
+  },
+  {
+   "host": "halcyon-energy.com",
+   "title": "Halcyon Energy",
+   "category": "corporate",
+   "real": false
+  },
+  {
+   "host": "brightwater-insurance.com",
+   "title": "Brightwater Insurance",
+   "category": "corporate",
+   "real": false
+  },
+  {
+   "host": "stonebridge-university.edu",
+   "title": "Stonebridge University",
+   "category": "corporate",
+   "real": false
+  },
+  {
+   "host": "kestrel-airways.com",
+   "title": "Kestrel Airways",
+   "category": "corporate",
+   "real": false
+  }
+ ]
+}

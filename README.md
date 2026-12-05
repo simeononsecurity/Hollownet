@@ -6,23 +6,24 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 
 **Run it only on an isolated lab network.** See [SECURITY.md](SECURITY.md).
 
-## What works today (0.1)
+## What works today (0.2)
 
 - Web front on ports 80 and 443. One certificate per site, picked by TLS server name, issued on first use from a certificate authority unique to your deployment.
 - DNS responder. Every name resolves to the service, or to a stable per-site address from an address plan.
 - Generated sites. 70 real-world names and 40 invented ones ship in the catalog, each with a category (news, shop, search, video, social, reference, docs, corporate, forum). Any other name gets a generated site too.
-- No dead ends. Every page carries navigation, in-site links, and links to other sites. The `audit` command crawls the service and fails on any page with too few links.
+- Mirrored sites. The scraper renders a few pages per site in a headless browser and saves a pack: static page snapshots plus styles, images, and fonts at their original URLs. The service replays packs, including assets on third-party hosts, and picks up new packs without a restart.
+- No dead ends. An unmirrored URL of a mirrored site lands on a mirrored page of the same site. Every other URL gets a generated page. A page with too few links gains a related-links block. The `audit` command crawls the service and fails on any dead end.
+- Domain list tool. Fetches public rankings, merges them, and reports where they differ.
+- Container files: a Dockerfile, a compose file, and a second compose file with Caddy in front for HTTP/2 and HTTP/3.
 - The same URL always shows the same page. Change `--seed` for a different web.
 
 ## Planned
 
-- Scraper and mirrored site packs with offline CSS, JS, and images, plus serve-time link rewriting.
-- Container image and compose file.
 - Lab build with OpenTofu, Packer, and Ansible.
-- Browser policy and root certificate trust guides.
+- Richer generated text.
 - Routers, BGP, and simulated public address space.
 
-See [docs/design.md](docs/design.md) and [docs/decisions.md](docs/decisions.md).
+See [docs/design.md](docs/design.md), [docs/decisions.md](docs/decisions.md), and [docs/browser-trust.md](docs/browser-trust.md).
 
 ## Quick start
 
@@ -42,6 +43,30 @@ python3 -m hollownet audit --port 8443
 
 Clients need two things: the service address as their DNS server, and the root certificate in their trust store. Any client fetches the root certificate from `http://<any name>/_hn/root.crt`.
 
+## Mirroring real sites
+
+Run on a machine with internet access. Packs hold other people's content: keep them out of public repositories and use them only inside your lab.
+
+```sh
+python3 -m pip install playwright && python3 -m playwright install --with-deps chromium
+python3 -m hollownet lists fetch          # Tranco and Majestic into state/lists/
+python3 -m hollownet lists merge --top 1000   # writes merged.csv and merged.diff.json
+python3 -m hollownet scrape --count 40 --pages 4
+```
+
+Any extra ranking saved as `state/lists/<name>.csv` (rows of `rank,domain`) joins the merge. Cloudflare Radar needs an API token, so download that list yourself and save it as `state/lists/radar.csv`.
+
+Copy the `packs/` folder next to the service. The service loads new packs within five seconds.
+
+## Containers
+
+```sh
+HOLLOWNET_ANSWER_IP=10.9.0.2 docker compose -f deploy/compose.yaml up -d --build         # direct, HTTP/1.1
+HOLLOWNET_ANSWER_IP=10.9.0.2 docker compose -f deploy/compose.caddy.yaml up -d --build   # Caddy in front, HTTP/2 and HTTP/3
+```
+
+Both build a local image. Nothing is pushed to a registry. State and packs mount from the repository folder.
+
 ## Commands
 
 | Command | Purpose |
@@ -49,6 +74,8 @@ Clients need two things: the service address as their DNS server, and the root c
 | `pki init` | Create the root and issuing certificate authorities under `state/pki/` |
 | `pki issue [host ...]` | Issue site certificates ahead of time (default: the whole catalog) |
 | `serve` | Run the web front and the DNS responder |
+| `lists fetch`, `lists merge` | Download public domain rankings, merge them, write a difference report |
+| `scrape` | Mirror a few pages per site into `packs/` |
 | `audit` | Crawl a running service over HTTPS and report dead ends, bad assets, and certificate errors |
 | `catalog` | Print start URLs as JSON for a bot driver |
 

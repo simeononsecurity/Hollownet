@@ -1,0 +1,41 @@
+# Proxy mode: Caddy terminates TLS and adds HTTP/2 and HTTP/3. Caddy issues one
+# certificate per host name on demand, signed by the same lab issuing CA.
+#   HOLLOWNET_ANSWER_IP=10.9.0.2 docker compose -f deploy/compose.caddy.yaml up -d --build
+services:
+  hollownet:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    image: hollownet:local
+    restart: unless-stopped
+    command: ["serve", "--http-port", "8080", "--https-port", "8443", "--proxy-port", "8081", "--public-https-port", "443"]
+    environment:
+      HOLLOWNET_ANSWER_IP: ${HOLLOWNET_ANSWER_IP:-127.0.0.1}
+      HOLLOWNET_SEED: ${HOLLOWNET_SEED:-hollownet}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8080/_hn/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    ports:
+      - "53:53/udp"
+      - "53:53/tcp"
+    volumes:
+      - ../state:/data/state
+      - ../packs:/data/packs:ro
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      hollownet:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../state:/data/state:ro
+      - caddy_data:/data/caddy
+volumes:
+  caddy_data:

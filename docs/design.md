@@ -13,7 +13,7 @@ Bots that simulate desktop users need somewhere to browse. A lab network without
 - Goal: real-world names show a page representative of the real site's kind. Invented names work the same way.
 - Goal: runs as one Python process and as a container. No published image.
 - Goal: the repository is fit for public release at every commit.
-- Goal: mirrored copies of real sites, with assets stored offline and links rewritten at serve time (milestone 2).
+- Goal: mirrored copies of real sites, with assets stored offline and unmirrored URLs remapped at serve time.
 - Non-goal: accounts, logins, or any stored user input.
 - Non-goal: use on a network with a path to the real internet.
 - Later: routers, BGP, and simulated public address space.
@@ -36,10 +36,10 @@ flowchart LR
   bot -- TLS with server name --> web[Web front]
   web --> leaves[Leaf store]
   leaves -- first use --> issuer[Issuing CA]
-  web --> packs[Mirrored packs, milestone 2]
+  web --> packs[Mirrored packs]
   web --> render[Page renderer]
   render --> catalog[Site catalog]
-  packs --> rewrite[Rewrite engine, milestone 2]
+  packs --> remap[Remap and related links]
   root[Root CA key, kept off host] -. signs .-> issuer
 ```
 
@@ -50,9 +50,11 @@ flowchart LR
 | DNS responder | `hollownet/dns.py` | UDP and TCP. A records for every name. Single-address mode or address plan mode |
 | Catalog | `hollownet/catalog.py`, `hollownet/data/sites.json` | Known sites with title and category. Unknown names get a stable category from a hash |
 | Renderer | `hollownet/render.py` | Pages as a pure function of seed, host, path, and query. Layout varies by category. Images are generated SVG |
-| Audit | `hollownet/audit.py` | Crawls over HTTPS with the root as the only trust anchor. Fails on dead ends, bad assets, plain HTTP links, and certificate errors |
+| Packs | `hollownet/packs.py`, `hollownet/scrape.py` | Scrape, store, replay, remap |
+| Lists | `hollownet/lists.py` | Fetch, merge, and compare public domain rankings |
+| Audit | `hollownet/audit.py` | Crawls over HTTPS with the root as the only trust anchor. Follows redirects. Fails on dead ends, bad assets, and certificate errors |
 
-Request flow: a path under `/_hn/` serves a built-in asset. Milestone 2 adds a pack lookup next. Everything else goes to the renderer, so no URL returns an error page.
+Request flow: a path under `/_hn/` serves a built-in asset. A pack lookup comes next. Everything else goes to the renderer, so no URL returns an error page.
 
 ### Site types
 
@@ -67,12 +69,21 @@ Request flow: a path under `/_hn/` serves a built-in asset. Milestone 2 adds a p
 
 An address plan is a JSON file: `{"pools": ["198.18.0.0/15"], "hosts": {"name": "address"}}`. With a plan, each site resolves to a stable address inside a pool. The service host needs a local route for each pool, for example `ip route add local 198.18.0.0/15 dev lo`, and clients need a route to the pools through the service host. The same file will feed the router and BGP phase. Status: resolver logic has unit tests. The routed setup is untested until the lab milestone.
 
-### Link rewriting, milestone 2
+### Mirrored packs
 
-- Asset URLs point at the pack's local store.
-- A link to a simulated page stays. A link to anything else maps to a simulated page chosen by a seeded hash, so the mapping is stable.
-- A page with fewer than five outbound links gets a related-links block.
-- Integrity attributes, content security policy headers, service workers, and analytics calls are removed.
+`hollownet/scrape.py` renders each page in headless Chromium, scrolls to trigger lazy content, removes scripts, frames, and fixed overlays, and saves the document. Responses for styles, images, and fonts are saved by URL. `hollownet/packs.py` replays them:
+
+1. Exact URL match, then the same path without its query (cache-busting queries change).
+2. A redirect the real site issued, when one was recorded.
+3. A harmless empty response for a subresource nobody captured (decided by `Sec-Fetch-Dest` or file extension).
+4. For any other URL of a mirrored site: a redirect to a mirrored page of the same site, chosen by a seeded hash so the mapping is stable.
+5. Otherwise the generated renderer.
+
+Links inside mirrored pages need no rewriting, since every host name resolves inside the simulation. A mirrored page with fewer than five links gets a related-links block at serve time.
+
+### Reverse proxy mode
+
+`--proxy-port` opens a plain listener for a TLS-terminating proxy. `deploy/Caddyfile` configures Caddy to issue certificates on demand from the lab issuing CA and forward to that listener. Chrome does not accept locally added roots on QUIC, so HTTP/3 reaches only clients without that rule.
 
 ## Failure modes and recovery
 
@@ -113,4 +124,4 @@ Milestones: (1) service core, done. (2) scraper, packs, rewriting. (3) richer ge
 ## Open questions
 
 - P-001, P-002, P-003 in [decisions.md](decisions.md).
-- Prior simulators to study before milestone 2. Names and features need a source check before this note cites them.
+- Prior simulators to study. Names and features need a source check before this note cites them.

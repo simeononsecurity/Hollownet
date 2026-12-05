@@ -1,0 +1,38 @@
+{
+	storage file_system /data/caddy
+	pki {
+		ca hollownet {
+			# Caddy signs site certificates with the lab issuing CA. The root key is
+			# not needed here and stays offline. Caddy wants a matching certificate
+			# and key in both blocks, so the issuing pair fills both. Clients still
+			# verify the chain up to the lab root they trust.
+			root {
+				format pem_file
+				cert /data/state/pki/issuing/issuing.crt
+				key /data/state/pki/issuing/issuing.key
+			}
+			intermediate {
+				format pem_file
+				cert /data/state/pki/issuing/issuing.crt
+				key /data/state/pki/issuing/issuing.key
+			}
+		}
+	}
+	on_demand_tls {
+		ask http://hollownet:8080/_hn/health
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+		issuer internal {
+			ca hollownet
+		}
+	}
+	reverse_proxy hollownet:8081
+}
+
+http:// {
+	reverse_proxy hollownet:8080
+}

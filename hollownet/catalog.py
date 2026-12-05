@@ -49,9 +49,9 @@ class Catalog:
         category = CATEGORIES[_digest(self.seed, name, "category") % len(CATEGORIES)]
         return Site(name, title, category, False, False)
 
-    def export(self) -> list[dict]:
+    def export(self, port: str = "") -> list[dict]:
         """Start URLs for a bot driver."""
         return [
-            {"url": f"https://{s.host}/", "title": s.title, "category": s.category, "real": s.real}
+            {"url": f"https://{s.host}{port}/", "title": s.title, "category": s.category, "real": s.real}
             for s in self._sites.values()
         ]

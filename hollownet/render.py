@@ -60,8 +60,9 @@ def _slug(text: str) -> str:
 
 
 class Renderer:
-    def __init__(self, catalog: Catalog, https_port: int = 443):
+    def __init__(self, catalog: Catalog, https_port: int = 443, packs=None):
         self.catalog = catalog
+        self.packs = packs  # mirrored sites join the pool of cross-site link targets
         self.seed = catalog.seed
         # Absolute links carry the port only when clients do not use 443.
         self.port = "" if https_port == 443 else f":{https_port}"
@@ -91,7 +92,19 @@ class Renderer:
         title = self._headline(rng, category)
         return f"/a/{_slug(title)}-{rng.randrange(10**6):06d}", title
 
+    def cross_links(self, host: str, salt: str, count: int = 4) -> list[tuple[str, str]]:
+        """Stable links to other sites, for pages the renderer did not build."""
+        rng = random.Random(_digest(self.seed, host, salt, "cross"))
+        site = self.catalog.lookup(host)
+        return [self._cross(rng, site) for _ in range(count)]
+
     def _cross(self, rng: random.Random, site: Site, deep: bool = True) -> tuple[str, str]:
+        mirrored = list(self.packs.packs.values()) if self.packs else []
+        if mirrored and rng.random() < 0.35:
+            pack = rng.choice(mirrored)
+            if pack.site != site.host:
+                url = self.packs.page_url(pack, "/" if rng.random() < 0.5 else str(rng.randrange(50)))
+                return url, pack.site
         hosts = self.catalog.hosts
         other = self.catalog.lookup(rng.choice(hosts))
         if other.host == site.host:

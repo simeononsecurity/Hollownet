@@ -41,7 +41,8 @@ class Mirror(unittest.TestCase):
         make_pack(cls.packs, "mirrored.test",
                   {"www.mirrored.test/": RICH, "www.mirrored.test/about": POOR},
                   {"static.cdn-host.test/app.css?v=3": (b"body{color:red}", "text/css"),
-                   "www.mirrored.test/logo.png": (b"\x89PNG-bytes", "image/png")},
+                   "www.mirrored.test/logo.png": (b"\x89PNG-bytes", "image/png"),
+                   "www.mirrored.test/clip.mp4": (b"0123456789", "video/mp4")},
                   {"mirrored.test/": "https://www.mirrored.test/"})
         cls.app = App(root / "pki", bind="127.0.0.1", http_port=0, https_port=0, access_log=None, packs_dir=cls.packs)
         cls.app.start()
@@ -68,6 +69,14 @@ class Mirror(unittest.TestCase):
         self.assertEqual(self.get("static.cdn-host.test", "/app.css?v=3")[3], b"body{color:red}")
         self.assertEqual(self.get("static.cdn-host.test", "/app.css?v=99")[3], b"body{color:red}")
         self.assertEqual(self.get("www.mirrored.test", "/logo.png")[1], "image/png")
+
+    def test_range_requests_for_media(self):
+        status, _, _, body = self.get("www.mirrored.test", "/clip.mp4", {"Range": "bytes=2-5"})
+        self.assertEqual((status, body), (206, b"2345"))
+        self.assertEqual(self.get("www.mirrored.test", "/clip.mp4", {"Range": "bytes=-3"})[3], b"789")
+        self.assertEqual(self.get("www.mirrored.test", "/clip.mp4", {"Range": "bytes=8-"})[3], b"89")
+        self.assertEqual(self.get("www.mirrored.test", "/clip.mp4", {"Range": "bytes=50-60"})[0], 416)
+        self.assertEqual(self.get("www.mirrored.test", "/clip.mp4")[3], b"0123456789")
 
     def test_recorded_redirect_and_remap(self):
         status, _, location, _ = self.get("mirrored.test", "/")

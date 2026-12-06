@@ -66,7 +66,12 @@ The crawler follows every same-site link, breadth-first, a set number of clicks 
 | `--site-minutes` | 20 | Time cap per site |
 | `--parallel` | 4 | Sites crawled at once |
 | `--delay` | 0.5 | Seconds between pages of one site |
+| `--max-scroll-px` | 30000 | Scroll each page to the bottom, up to this height, so lazy content loads. Pages that grow while scrolling are followed until they stop growing or reach the cap |
+| `--media` | off | Also save video and audio files. Large |
+| `--max-asset-mb` | 12, or 50 with `--media` | Largest single file kept |
 | `--refresh` | off | Crawl again sites that already have a pack |
+
+What a pack holds: the rendered page, every image type the browser loaded (PNG, JPEG, GIF, WebP, AVIF, SVG, icons), stylesheets, and fonts. With `--media`, plain video and audio files too, up to six per page. Segment streams (HLS, DASH) have no single file and are skipped; the poster image still shows. The service answers byte-range requests, so players seek inside saved media.
 
 The whole top 1000, five clicks deep, inside 200 GB:
 

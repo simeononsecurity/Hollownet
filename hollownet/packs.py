@@ -26,6 +26,7 @@ from .pki import site_of
 
 RESCAN_SECONDS = 5
 MIN_LINKS = 5
+MAX_RANGE = 8 * 1024 * 1024   # largest slice per range request
 ASSET_EXTENSIONS = {
     ".js": ("application/javascript", b""), ".mjs": ("application/javascript", b""),
     ".css": ("text/css", b""), ".json": ("application/json", b"{}"),
@@ -57,6 +58,25 @@ class Pack:
 
     def blob(self, entry: dict) -> bytes:
         return (self.folder / "blobs" / entry["blob"]).read_bytes()
+
+    def blob_range(self, entry: dict, header: str):
+        """Serve one byte range. Returns (body, start, end, size), or None for a bad header."""
+        path = self.folder / "blobs" / entry["blob"]
+        size = path.stat().st_size
+        match = re.fullmatch(r"bytes=(\d*)-(\d*)", header.strip())
+        if not match or not (match.group(1) or match.group(2)) or size == 0:
+            return None
+        if match.group(1):
+            start = int(match.group(1))
+            end = min(int(match.group(2)), size - 1) if match.group(2) else size - 1
+        else:  # suffix form: the last N bytes
+            start, end = max(size - int(match.group(2)), 0), size - 1
+        if start > end or start >= size:
+            return None
+        end = min(end, start + MAX_RANGE - 1)
+        with path.open("rb") as handle:
+            handle.seek(start)
+            return handle.read(end - start + 1), start, end, size
 
 
 class PackStore:

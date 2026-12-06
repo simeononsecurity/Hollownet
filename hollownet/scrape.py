@@ -6,7 +6,8 @@ copy the packs folder to the offline service.
 
 Each page is saved as a static snapshot of the rendered document. Scripts are
 removed, so the page looks the same offline and never calls home. Styles,
-images, and fonts are saved at their original URLs.
+images, and fonts are saved at their original URLs. With media on, video and
+audio files are saved too.
 """
 from __future__ import annotations
 
@@ -36,13 +37,29 @@ MIN_PAGE_BYTES = 4000
 MIN_PAGE_LINKS = 3
 KEEP_TYPES = ("text/css", "image/", "font/", "application/font", "application/vnd.ms-fontobject",
               "application/x-font", "image/svg+xml")
+MEDIA_TYPES = ("video/", "audio/")
+MEDIA_PER_PAGE = 6
+DEFAULT_SCROLL = 30000
 
 # Runs in the page. Freezes the rendered document into static HTML.
 SNAPSHOT_JS = r"""
-async () => {
-  for (let y = 0; y < Math.min(document.body.scrollHeight, 12000); y += 700) {
-    window.scrollTo(0, y); await new Promise(r => setTimeout(r, 120));
+async (maxScroll) => {
+  // Scroll to the bottom so lazy content loads. Pages that grow while scrolling
+  // are followed until they stop growing or reach the height cap.
+  const height = () => Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement.scrollHeight);
+  let y = 0, stalls = 0;
+  while (y < maxScroll && stalls < 3) {
+    const limit = Math.min(height(), maxScroll);
+    if (y >= limit) {
+      await new Promise(r => setTimeout(r, 500));
+      if (Math.min(height(), maxScroll) <= limit) stalls += 1; else stalls = 0;
+      continue;
+    }
+    y = Math.min(y + 700, limit);
+    window.scrollTo(0, y);
+    await new Promise(r => setTimeout(r, 120));
   }
+  const scrolled = y;
   window.scrollTo(0, 0); await new Promise(r => setTimeout(r, 300));
   // Styles added through the CSS object model have no text. Write them out.
   for (const sheet of document.styleSheets) {
@@ -74,7 +91,15 @@ async () => {
   }
   for (const a of document.querySelectorAll('a[href]')) a.setAttribute('href', a.href);
   const links = Array.from(document.querySelectorAll('a[href]')).map(a => a.href);
-  return {html: '<!doctype html>\n' + document.documentElement.outerHTML, links, title: document.title};
+  // Media elements keep working offline only with absolute sources and no script.
+  const media = [];
+  for (const el of document.querySelectorAll('video, audio, video source, audio source')) {
+    const src = el.currentSrc || el.src;
+    if (src && src.startsWith('http')) { media.push(src); if (el.hasAttribute('src')) el.setAttribute('src', src); }
+    if (el.poster) el.setAttribute('poster', el.poster);
+    if (el.tagName === 'VIDEO' || el.tagName === 'AUDIO') { el.setAttribute('controls', ''); el.removeAttribute('autoplay'); el.setAttribute('preload', 'metadata'); }
+  }
+  return {html: '<!doctype html>\n' + document.documentElement.outerHTML, links, media, scrolled, title: document.title};
 }
 """
 
@@ -158,7 +183,8 @@ async def _addresses(hosts: set[str]) -> dict:
 async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_pages: int = 4,
                       max_site_bytes: int = MAX_PACK, budget: Budget | None = None, site_seconds: int = 1200,
                       delay: float = 0.5, respect_robots: bool = True, insecure: bool = False,
-                      port: int = 443) -> dict:
+                      port: int = 443, media: bool = False, max_asset_bytes: int = MAX_ASSET,
+                      max_scroll: int = DEFAULT_SCROLL) -> dict:
     """Crawl one site breadth-first: follow every same-site link down to `depth` clicks.
 
     Stops at the first cap reached: depth, pages, site storage, total storage, or time.
@@ -177,7 +203,7 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
     context.on("response", lambda r: responses.append(r))
     page = await context.new_page()
     result = {"domain": domain, "site": site, "pages": 0, "assets": 0, "bytes": 0, "depth": 0,
-              "stopped": "done", "error": None}
+              "media": 0, "stopped": "done", "error": None}
     started = time.monotonic()
 
     def store(url: str, body: bytes, ctype: str, is_page: bool = False):
@@ -208,7 +234,8 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
             await page.wait_for_load_state("networkidle", timeout=8000)
         except Exception:
             pass
-        snap = await page.evaluate(SNAPSHOT_JS)
+        snap = await page.evaluate(SNAPSHOT_JS, max_scroll)
+        wanted_media = list(dict.fromkeys(snap.get("media", [])))
         final = page.url
         store(final, snap["html"].encode(), "text/html; charset=utf-8", is_page=True)
         if key_of(url) != key_of(final):
@@ -224,15 +251,36 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
                         redirects[key_of(response.url)] = urljoin(response.url, location)
                     continue
                 ctype = response.headers.get("content-type", "application/octet-stream")
+                if media and ctype.startswith(MEDIA_TYPES) and response.status in (200, 206):
+                    # Players ask for byte ranges, so this body is partial. Fetch the whole file below.
+                    wanted_media.append(response.url)
+                    continue
                 if response.status != 200 or not ctype.startswith(KEEP_TYPES):
                     continue
                 if key_of(response.url) in entries or total > max_site_bytes or budget.exhausted:
                     continue
                 body = await response.body()
-                if 0 < len(body) <= MAX_ASSET:
+                if 0 < len(body) <= max_asset_bytes:
                     store(response.url, body, ctype)
             except Exception:
                 continue
+        if media:
+            for src in list(dict.fromkeys(wanted_media))[:MEDIA_PER_PAGE]:
+                if key_of(src) in entries or total > max_site_bytes or budget.exhausted:
+                    continue
+                try:
+                    # Streams (HLS, DASH, blob sources) have no single file and are skipped.
+                    reply = await context.request.get(src, timeout=90000, max_redirects=5)
+                    ctype = reply.headers.get("content-type", "")
+                    size = int(reply.headers.get("content-length") or 0)
+                    if reply.status == 200 and ctype.startswith(MEDIA_TYPES) and size <= max_asset_bytes:
+                        body = await reply.body()
+                        if 0 < len(body) <= max_asset_bytes:
+                            store(src, body, ctype)
+                            result["media"] += 1
+                    await reply.dispose()
+                except Exception:
+                    continue
         result["pages"] += 1
         return snap["links"]
 
@@ -310,6 +358,7 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
 async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: int = 4, parallel: int = 4,
                  respect_robots: bool = True, log=print, max_site_bytes: int = MAX_PACK,
                  max_total_bytes: int = 0, site_seconds: int = 1200, delay: float = 0.5, refresh: bool = False,
+                 media: bool = False, max_asset_bytes: int = MAX_ASSET, max_scroll: int = DEFAULT_SCROLL,
                  browser_args: list[str] | None = None, executable: str | None = None,
                  insecure: bool = False, port: int = 443) -> list[dict]:
     """Crawl domains into packs. The last four arguments exist for tests against a local server.
@@ -340,7 +389,8 @@ async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: i
                     try:
                         outcome = await asyncio.wait_for(
                             scrape_site(browser, domain, out_dir, depth, max_pages, max_site_bytes, budget,
-                                        site_seconds, delay, respect_robots, insecure, port), site_seconds + 180)
+                                        site_seconds, delay, respect_robots, insecure, port, media,
+                                        max_asset_bytes, max_scroll), site_seconds + 180)
                     except asyncio.TimeoutError:
                         outcome = {"domain": domain, "pages": 0, "error": "timeout"}
                 outcome["total_mb"] = round(budget.used / 1e6, 1)

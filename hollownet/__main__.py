@@ -100,7 +100,9 @@ def _scrape(args) -> int:
         domains, Path(args.packs), depth=args.depth, max_pages=args.max_pages, parallel=args.parallel,
         respect_robots=not args.ignore_robots, max_site_bytes=int(args.max_site_mb * 1e6),
         max_total_bytes=int(args.max_total_gb * 1e9), site_seconds=int(args.site_minutes * 60),
-        delay=args.delay, refresh=args.refresh))
+        delay=args.delay, refresh=args.refresh, media=args.media,
+        max_asset_bytes=int((args.max_asset_mb or (50 if args.media else 12)) * 1e6),
+        max_scroll=args.max_scroll_px))
     good = sum(1 for r in results if r.get("pages"))
     summary = {"sites": len(results), "with_pages": good, "pages": sum(r.get("pages", 0) for r in results),
                "skipped": sum(1 for r in results if r.get("skipped")),
@@ -181,6 +183,10 @@ def main(argv=None) -> int:
     sc.add_argument("--site-minutes", type=float, default=20, help="time cap per site")
     sc.add_argument("--delay", type=float, default=0.5, help="seconds between pages of one site")
     sc.add_argument("--parallel", type=int, default=4, help="sites crawled at once")
+    sc.add_argument("--media", action="store_true", help="also save video and audio files (large)")
+    sc.add_argument("--max-asset-mb", type=float, help="largest single file kept (default 12, or 50 with --media)")
+    sc.add_argument("--max-scroll-px", type=int, default=30000,
+                    help="scroll each page to the bottom, up to this height in pixels")
     sc.add_argument("--refresh", action="store_true", help="crawl again sites that already have a pack")
     sc.add_argument("--packs", default="packs")
     sc.add_argument("--exclude", default=None, help="regex of domains to skip (default: adult and gambling terms)")

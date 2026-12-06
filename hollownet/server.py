@@ -141,11 +141,20 @@ class Handler(BaseHTTPRequestHandler):
         hit = app.packs.find(host, self.path)
         if hit:
             pack, entry = hit
+            wanted = self.headers.get("Range")
+            if wanted and not entry.get("page"):
+                part = pack.blob_range(entry, wanted)
+                if part is None:
+                    return self._send(416, b"", entry["type"], {"Accept-Ranges": "bytes"}, "mirror-asset")
+                body, first, last, size = part
+                return self._send(206, body, entry["type"],
+                                  {**cache, "Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{size}"},
+                                  "mirror-asset")
             body = pack.blob(entry)
             if entry.get("page"):
                 body = app.packs.finish_html(pack, key_of(f"//{host}{self.path}"), body,
                                              app.renderer.cross_links(pack.site, self.path))
-            return self._send(200, body, entry["type"], None if entry.get("page") else cache,
+            return self._send(200, body, entry["type"], None if entry.get("page") else {**cache, "Accept-Ranges": "bytes"},
                               "mirror-page" if entry.get("page") else "mirror-asset")
         location = app.packs.redirect(host, self.path)
         if location:

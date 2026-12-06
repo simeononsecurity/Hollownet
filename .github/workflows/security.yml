@@ -33,10 +33,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Scan the whole working tree with a checksum-pinned gitleaks binary. A
+      # directory scan avoids the commit-range action's failure on an initial
+      # or unrelated-history commit, and needs no token or license.
+      - name: Secret scan (gitleaks)
+        run: |
+          VER=8.24.3
+          SHA=9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c
+          curl -sSLo gitleaks.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${VER}/gitleaks_${VER}_linux_x64.tar.gz"
+          echo "${SHA}  gitleaks.tgz" | sha256sum -c -
+          tar -xzf gitleaks.tgz gitleaks
+          ./gitleaks dir . --redact --exit-code 2
+          rm -f gitleaks.tgz gitleaks
       - name: Repository release check
         run: python3 tools/release_check.py

@@ -197,7 +197,8 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
                       max_site_bytes: int = MAX_PACK, budget: Budget | None = None, site_seconds: int = 1200,
                       delay: float = 0.5, respect_robots: bool = True, insecure: bool = False,
                       port: int = 443, media: bool = False, max_asset_bytes: int = MAX_ASSET,
-                      max_scroll: int = DEFAULT_SCROLL, allow_private: bool = False) -> dict:
+                      max_scroll: int = DEFAULT_SCROLL, allow_private: bool = False,
+                      start_url: str | None = None) -> dict:
     """Crawl one site breadth-first: follow every same-site link down to `depth` clicks.
 
     Stops at the first cap reached: depth, pages, site storage, total storage, or time.
@@ -327,7 +328,10 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
         return snap["links"]
 
     try:
-        start = f"https://{domain}/" if port == 443 else f"https://{domain}:{port}/"
+        if start_url:
+            start = start_url if port == 443 else start_url.replace(f"://{domain}/", f"://{domain}:{port}/", 1)
+        else:
+            start = f"https://{domain}/" if port == 443 else f"https://{domain}:{port}/"
         links = await visit(start)
         first = next(iter(entries.values()))
         if len((blobs / first["blob"]).read_bytes()) < MIN_PAGE_BYTES or len(links) < MIN_PAGE_LINKS:
@@ -397,15 +401,16 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
     return result
 
 
-async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: int = 4, parallel: int = 4,
+async def scrape(targets: list[str], out_dir: Path, depth: int = 1, max_pages: int = 4, parallel: int = 4,
                  respect_robots: bool = True, log=print, max_site_bytes: int = MAX_PACK,
                  max_total_bytes: int = 0, site_seconds: int = 1200, delay: float = 0.5, refresh: bool = False,
                  media: bool = False, max_asset_bytes: int = MAX_ASSET, max_scroll: int = DEFAULT_SCROLL,
                  browser_args: list[str] | None = None, executable: str | None = None,
                  insecure: bool = False, port: int = 443, allow_private: bool = False) -> list[dict]:
-    """Crawl domains into packs. The last five arguments exist for tests against a local server.
-
-    Sites with a pack are skipped unless `refresh` is set, so an interrupted crawl resumes.
+    """Crawl specific sites or URLs into packs. Each target is a bare domain, a
+    host with a path, or a full URL; a path sets where the crawl starts. The last
+    five arguments exist for tests against a local server. Sites with a pack are
+    skipped unless `refresh` is set, so an interrupted crawl resumes.
     """
     from playwright.async_api import async_playwright
 
@@ -418,12 +423,16 @@ async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: i
             executable_path=executable,
             args=["--disable-blink-features=AutomationControlled", *(browser_args or [])])
 
-        async def one(domain):
+        async def one(target):
             async with gate:
-                existing = out_dir / (site_of(domain) if valid_host(domain) else "_") / "manifest.json"
-                if not valid_host(domain):
-                    outcome = {"domain": str(domain)[:80], "pages": 0, "error": "not a host name"}
-                elif budget.exhausted:
+                resolved = target_of(target)
+                if resolved is None:
+                    results.append({"domain": str(target)[:80], "pages": 0, "error": "not a host or url"})
+                    log(json.dumps(results[-1]), flush=True)
+                    return
+                domain, start_url = resolved
+                existing = out_dir / site_of(domain) / "manifest.json"
+                if budget.exhausted:
                     outcome = {"domain": domain, "pages": 0, "skipped": "total_storage"}
                 elif existing.exists() and not refresh:
                     outcome = {"domain": domain, "pages": 0, "skipped": "have_pack"}
@@ -434,16 +443,50 @@ async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: i
                         outcome = await asyncio.wait_for(
                             scrape_site(browser, domain, out_dir, depth, max_pages, max_site_bytes, budget,
                                         site_seconds, delay, respect_robots, insecure, port, media,
-                                        max_asset_bytes, max_scroll, allow_private), site_seconds + 180)
+                                        max_asset_bytes, max_scroll, allow_private, start_url), site_seconds + 180)
                     except asyncio.TimeoutError:
                         outcome = {"domain": domain, "pages": 0, "error": "timeout"}
                 outcome["total_mb"] = round(budget.used / 1e6, 1)
                 results.append(outcome)
                 log(json.dumps(outcome), flush=True)
 
-        await asyncio.gather(*(one(d) for d in domains))
+        await asyncio.gather(*(one(t) for t in targets))
         await browser.close()
     return results
+
+
+def target_of(value: str) -> tuple[str, str] | None:
+    """Turn a crawl target into (domain, start_url).
+
+    Accepts a bare domain (``example.com``), a host with a path
+    (``example.com/help``), or a full URL (``https://example.com/help``). The
+    start URL is where the crawl begins; it always stays on that site.
+    Returns None for anything that is not a valid host.
+    """
+    value = value.strip()
+    if not value:
+        return None
+    parsed = urlsplit(value if "//" in value else "//" + value, scheme="https")
+    host = (parsed.hostname or "").lower()
+    if not host or not valid_host(host):
+        return None
+    path = parsed.path or "/"
+    query = f"?{parsed.query}" if parsed.query else ""
+    return host, f"https://{host}{path}{query}"
+
+
+def targets_from_file(path: Path, exclude: str = DEFAULT_EXCLUDE) -> list[str]:
+    """Read specific sites or URLs to crawl, one per line (# starts a comment)."""
+    pattern = re.compile(exclude, re.I) if exclude else None
+    out = []
+    for line in Path(path).read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        target = target_of(line)
+        if target and not (pattern and pattern.search(target[0])):
+            out.append(line)
+    return out
 
 
 def domains_from(list_file: Path, count: int, exclude: str = DEFAULT_EXCLUDE, skip: int = 0) -> list[str]:

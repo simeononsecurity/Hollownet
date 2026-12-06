@@ -131,6 +131,19 @@ hollownet crawl --sites 40
 
 Any extra ranking saved as `state/lists/<name>.csv` (rows of `rank,domain`) joins the merge. Cloudflare Radar needs an API token, so download that list yourself and save it as `state/lists/radar.csv`.
 
+### Internalize a specific website
+
+To mirror one company's site, name it directly instead of pulling from the ranked list. A target is a bare domain, a host with a path, or a full URL; a path sets where the crawl starts:
+
+```sh
+hollownet crawl acme.com                              # the whole site
+hollownet crawl https://acme.com/products             # start at a specific page, follow its links
+hollownet crawl acme.com shop.acme.com docs.acme.com  # several sites at once
+hollownet crawl --url-file sites.txt                  # a file of sites or URLs, one per line (# for comments)
+```
+
+`--url-file` reads one target per line, so a company can list exactly the sites and pages it wants in the simulation. The same depth, page, storage, and time caps apply. When you name sites or a URL file, the ranked `--list` is not used.
+
 The crawler follows every same-site link, breadth-first, a set number of clicks from the start page. It stops at whichever cap comes first, and a rerun skips sites that already have a pack.
 
 | Flag | Default | Meaning |
@@ -258,7 +271,7 @@ Feed those URLs to the driver. From any page, a bot that clicks links keeps find
 | `pki issue [host ...]` | Issue site certificates ahead of time (default: the whole catalog) |
 | `serve` | Run the web front and the DNS responder |
 | `lists fetch`, `lists merge` | Download public domain rankings, merge them, write a difference report |
-| `crawl` (alias `scrape`) | Crawl sites into `packs/`, with depth, page, storage, and time caps |
+| `crawl` (alias `scrape`) | Crawl specific sites or URLs (or a ranked list) into `packs/`, with depth, page, storage, and time caps |
 | `plan` | Write an address plan from crawled packs |
 | `router` | Generate an FRR routed topology with BGP from an address plan |
 | `audit` | Crawl a running service over HTTPS and report dead ends, bad assets, and certificate errors |

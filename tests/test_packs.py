@@ -107,6 +107,27 @@ class Mirror(unittest.TestCase):
         self.assertTrue(any("late.test" in u for u in urls))
 
 
+class Targets(unittest.TestCase):
+    def test_target_of_accepts_domain_path_and_url(self):
+        from hollownet.scrape import target_of
+        self.assertEqual(target_of("example.com"), ("example.com", "https://example.com/"))
+        self.assertEqual(target_of("example.com/help"), ("example.com", "https://example.com/help"))
+        self.assertEqual(target_of("https://sub.example.com/a/b?q=1"),
+                         ("sub.example.com", "https://sub.example.com/a/b?q=1"))
+        self.assertEqual(target_of("HTTP://Example.COM/X"), ("example.com", "https://example.com/X"))
+        self.assertIsNone(target_of("not a host"))
+        self.assertIsNone(target_of(""))
+
+    def test_targets_from_file_filters(self):
+        from hollownet.scrape import targets_from_file
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "urls.txt"
+            lines = ["# a company's sites to internalize", "acme.test/help",
+                     "https://shop.acme.test/catalog", "", "freeporn.example", "bad name"]
+            path.write_text(chr(10).join(lines) + chr(10))
+            self.assertEqual(targets_from_file(path), ["acme.test/help", "https://shop.acme.test/catalog"])
+
+
 class Lists(unittest.TestCase):
     def test_merge_and_diff(self):
         with tempfile.TemporaryDirectory() as tmp:

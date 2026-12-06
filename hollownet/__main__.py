@@ -99,9 +99,13 @@ def _scrape(args) -> int:
 
     from . import scrape
 
-    domains = args.domains or scrape.domains_from(Path(args.list), args.sites, args.exclude, args.skip)
+    targets = list(args.domains)
+    if args.url_file:
+        targets += scrape.targets_from_file(Path(args.url_file), args.exclude)
+    if not targets:
+        targets = scrape.domains_from(Path(args.list), args.sites, args.exclude, args.skip)
     results = asyncio.run(scrape.scrape(
-        domains, Path(args.packs), depth=args.depth, max_pages=args.max_pages, parallel=args.parallel,
+        targets, Path(args.packs), depth=args.depth, max_pages=args.max_pages, parallel=args.parallel,
         respect_robots=not args.ignore_robots, max_site_bytes=int(args.max_site_mb * 1e6),
         max_total_bytes=int(args.max_total_gb * 1e9), site_seconds=int(args.site_minutes * 60),
         delay=args.delay, refresh=args.refresh, media=args.media,
@@ -194,8 +198,12 @@ def main(argv=None) -> int:
 
     sc = sub.add_parser("scrape", aliases=["crawl"],
                         help="crawl sites into packs: every same-site link, a set number of clicks deep")
-    sc.add_argument("domains", nargs="*", help="domains to crawl (default: take them from --list)")
-    sc.add_argument("--list", default="state/lists/merged.csv")
+    sc.add_argument("domains", nargs="*",
+                    help="specific sites or URLs to crawl: a domain (example.com), a host with a "
+                         "path (example.com/help), or a full URL. A path sets where the crawl starts")
+    sc.add_argument("--url-file", help="file of specific sites or URLs to crawl, one per line (# for comments)")
+    sc.add_argument("--list", default="state/lists/merged.csv",
+                    help="ranked domain list, used only when no sites or URLs are given")
     sc.add_argument("--sites", "--count", type=int, default=25, help="number of sites to take from the list")
     sc.add_argument("--skip", type=int, default=0, help="list entries to skip first")
     sc.add_argument("--depth", type=int, default=3, help="clicks from the start page to follow (default 3)")

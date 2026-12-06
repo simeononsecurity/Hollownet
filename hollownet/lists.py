@@ -24,8 +24,11 @@ SOURCES = {
 def fetch(name: str, out_dir: Path, limit: int = 20000) -> Path:
     """Download one ranking and keep its first `limit` rows as rank,domain."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    request = urllib.request.Request(SOURCES[name], headers={"User-Agent": "hollownet-lists"})
-    with urllib.request.urlopen(request, timeout=120) as response:
+    url = SOURCES[name]
+    if not url.startswith("https://"):
+        raise ValueError("ranking sources must be https URLs")
+    request = urllib.request.Request(url, headers={"User-Agent": "hollownet-lists"})  # noqa: S310
+    with urllib.request.urlopen(request, timeout=120) as response:  # noqa: S310  # nosec B310
         raw = response.read()
     if raw[:2] == b"PK":
         with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -66,7 +69,7 @@ def merge(files: dict[str, Path], top: int = 1000) -> tuple[list[dict], dict]:
     tops: dict[str, set[str]] = {}
     for name, path in files.items():
         seen: dict[str, int] = {}
-        for rank, domain in read_ranking(Path(path).read_text()):
+        for _rank, domain in read_ranking(Path(path).read_text()):
             site = site_of(domain)
             if site not in seen:
                 seen[site] = len(seen) + 1  # rank among registrable domains

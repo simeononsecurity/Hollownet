@@ -20,7 +20,7 @@ PATTERNS = {
     "tailnet name": re.compile(r"\b[a-z0-9-]+\.ts\.net\b"),
     "tailnet address": re.compile(r"\b100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}\b"),
     "token": re.compile(r"\b(ghp_[A-Za-z0-9]{30,}|xox[baprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|ATATT[A-Za-z0-9_\-=]{20,})"),
-    "AI attribution": re.compile(r"(Co-Authored-By:|Generated with \[|claude\.ai/code/session)", re.I),
+    "AI attribution": re.compile(r"(Co-Authored-By:|Generated with \[|/code/session_)", re.IGNORECASE),
     "home path": re.compile(r"/Users/[a-z][a-z0-9_-]+/|/home/(?!user/)[a-z][a-z0-9_-]+/"),
 }
 SELF = Path(__file__).resolve()

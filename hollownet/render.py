@@ -227,7 +227,7 @@ class Renderer:
         return (
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-            f"<title>{head} | {title}</title>"
+            f"<title>{head if head == title else f'{head} | {title}'}</title>"
             f'<link rel="stylesheet" href="/_hn/site.css?h={hue}&amp;c={site.category}">'
             f'<link rel="icon" href="/favicon.ico"><script src="/_hn/site.js" defer></script></head>'
             f'<body class="cat-{site.category}"><header><a class="brand" href="/">{title}</a><nav>{nav}</nav></header>'

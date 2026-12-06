@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import asyncio
 import csv
-from collections import deque
 import hashlib
 import ipaddress
 import json
@@ -22,6 +21,7 @@ import shutil
 import socket
 import time
 import urllib.robotparser
+from collections import deque
 from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit
 

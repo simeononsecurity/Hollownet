@@ -11,3 +11,7 @@ __pycache__/
 *.key
 *.pem
 *.crt
+.coverage
+.ruff_cache/
+.venv/
+root.crt

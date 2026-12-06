@@ -1,6 +1,7 @@
 # Direct mode: the Python service terminates TLS itself (HTTP/1.1).
 #   HOLLOWNET_ANSWER_IP=10.9.0.2 docker compose -f deploy/compose.yaml up -d --build
-# The image is built locally. Do not publish an image that holds state or packs.
+# The image is built locally and never pushed. The certificate authority lives in the
+# hollownet_state volume. Clients get the root from http://<service>/_hn/root.crt
 services:
   hollownet:
     build:
@@ -16,6 +17,13 @@ services:
       - "443:443"
       - "53:53/udp"
       - "53:53/tcp"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
     volumes:
-      - ../state:/data/state
+      - hollownet_state:/data/state
       - ../packs:/data/packs:ro
+volumes:
+  # Holds the lab certificate authority. Remove with: docker compose -f deploy/compose.yaml down -v
+  hollownet_state:

@@ -7,9 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from hollownet import lists, pki
-from hollownet.packs import PackStore, stub_for
-from hollownet import plan
+from hollownet import lists, pki, plan
+from hollownet.packs import stub_for
 from hollownet.scrape import Budget, crawlable, domains_from
 from hollownet.server import App
 

@@ -127,7 +127,7 @@ class DnsServer:
 def query(server: str, port: int, name: str, qtype: int = TYPE_A, timeout: float = 3.0) -> list[str]:
     """Tiny client for tests and health checks. Returns A record addresses."""
     packet = struct.pack("!HHHHHH", 0x4242, 0x0100, 1, 0, 0, 0)
-    packet += b"".join(bytes([len(l)]) + l.encode() for l in name.strip(".").split(".")) + b"\x00"
+    packet += b"".join(bytes([len(label)]) + label.encode() for label in name.strip(".").split(".")) + b"\x00"
     packet += struct.pack("!HH", qtype, CLASS_IN)
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
         sock.settimeout(timeout)

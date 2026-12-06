@@ -1,6 +1,6 @@
 # Design: Hollownet
 
-Status: Draft. Sources: the owner's requirements of 2026-12-05 and the code in this repository.
+Status: Draft, version 0.3. Sources: the owner's requirements of 2026-12-05 and the code in this repository.
 
 ## Context
 

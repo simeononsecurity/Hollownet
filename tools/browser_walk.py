@@ -28,7 +28,7 @@ def main() -> int:
     args = parser.parse_args()
     from playwright.sync_api import sync_playwright
 
-    with urllib.request.urlopen(f"http://{args.service}/_hn/catalog.json", timeout=10) as response:
+    with urllib.request.urlopen(f"http://{args.service}/_hn/catalog.json", timeout=10) as response:  # nosec B310
         catalog = json.load(response)
     starts = [row["url"] for row in catalog if not args.only or row["category"] == args.only]
     rng = random.Random(args.seed)
@@ -56,7 +56,7 @@ def main() -> int:
         for _ in range(args.clicks):
             links = page.eval_on_selector_all(
                 "a[href]", "els => els.map(a => a.href).filter(h => h.startsWith('https://'))")
-            links = [l for l in links if l.split('#')[0] != page.url.split('#')[0]]
+            links = [link for link in links if link.split('#')[0] != page.url.split('#')[0]]
             if not links:
                 stuck += 1
                 failed.append(f"dead end at {page.url}")

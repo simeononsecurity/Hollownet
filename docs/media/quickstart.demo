@@ -1,0 +1,12 @@
+# 1. Create a certificate authority for this lab, then start the service
+python3 -m hollownet pki init --state state
+python3 -m hollownet serve --state state --quiet &
+@sleep 2
+# 2. Every name answers over HTTPS and verifies against the lab root
+R="--cacert state/pki/root/root.crt --connect-to ::127.0.0.1:"
+curl -s $R https://harborline-news.com/ | grep -o '<title>[^<]*'
+curl -s $R https://any-name-you-like.example/deep/link | grep -o '<title>[^<]*'
+# 3. Each site has its own certificate
+for s in harborline-news.com calder-bank.com; do echo | openssl s_client -connect 127.0.0.1:443 -servername $s 2>/dev/null | openssl x509 -noout -subject -serial; done
+# 4. Crawl the simulated web and look for dead ends
+python3 -m hollownet audit --pages 200

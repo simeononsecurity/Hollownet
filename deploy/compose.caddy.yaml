@@ -20,8 +20,12 @@ services:
     ports:
       - "53:53/udp"
       - "53:53/tcp"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs: [/tmp]
     volumes:
-      - ../state:/data/state
+      - hollownet_state:/data/state
       - ../packs:/data/packs:ro
   caddy:
     image: caddy:2
@@ -35,7 +39,8 @@ services:
       - "443:443/udp"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - ../state:/data/state:ro
+      - hollownet_state:/data/state:ro
       - caddy_data:/data/caddy
 volumes:
+  hollownet_state:
   caddy_data:

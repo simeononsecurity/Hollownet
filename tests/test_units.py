@@ -1,0 +1,402 @@
+"""Unit tests for each module's edges. No network beyond loopback, no browser."""
+import datetime as dt
+import io
+import json
+import socket
+import ssl
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from cryptography import x509
+from cryptography.x509.oid import ExtendedKeyUsageOID
+
+from hollownet import __main__ as cli
+from hollownet import lists, pki
+from hollownet.catalog import CATEGORIES, Catalog
+from hollownet.dns import DnsServer, Resolver, answer
+from hollownet.packs import PackStore, key_of, stub_for
+from hollownet.render import SECTIONS, TOPICS, Renderer, css, svg
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+class PkiDetails(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.dir = Path(cls.tmp.name) / "pki"
+        cls.info = pki.init(cls.dir, org="Unit Lab")
+        cls.issuer = pki.Issuer(cls.dir)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def load(self, path):
+        return x509.load_pem_x509_certificates(Path(path).read_bytes())
+
+    def test_init_refuses_to_overwrite(self):
+        with self.assertRaises(FileExistsError):
+            pki.init(self.dir)
+
+    def test_force_makes_a_different_authority(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = pki.init(Path(tmp))["root_cn"]
+            before = (Path(tmp) / "root" / "root.crt").read_bytes()
+            pki.init(Path(tmp), force=True)
+            self.assertNotEqual(before, (Path(tmp) / "root" / "root.crt").read_bytes())
+            self.assertTrue(first.startswith("Hollownet Lab Root CA"))
+
+    def test_ca_constraints(self):
+        root = self.load(self.dir / "root" / "root.crt")[0]
+        issuing = self.load(self.dir / "issuing" / "issuing.crt")[0]
+        self.assertEqual(root.subject, root.issuer)
+        self.assertEqual(issuing.issuer, root.subject)
+        self.assertEqual(root.extensions.get_extension_for_class(x509.BasicConstraints).value.path_length, 1)
+        constraints = issuing.extensions.get_extension_for_class(x509.BasicConstraints).value
+        self.assertTrue(constraints.ca)
+        self.assertEqual(constraints.path_length, 0)
+        self.assertIn("Unit Lab", root.subject.rfc4514_string())
+
+    def test_leaf_profile(self):
+        chain, key = self.issuer.ensure("shop.example.com")
+        leaf, issuing = self.load(chain)
+        names = leaf.extensions.get_extension_for_class(x509.SubjectAlternativeName).value.get_values_for_type(x509.DNSName)
+        self.assertEqual(sorted(names), ["example.com", "shop.example.com", "www.example.com"])
+        self.assertFalse(leaf.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+        usage = leaf.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
+        self.assertEqual(list(usage), [ExtendedKeyUsageOID.SERVER_AUTH])
+        lifetime = leaf.not_valid_after_utc - leaf.not_valid_before_utc
+        self.assertLessEqual(lifetime, dt.timedelta(days=pki.LEAF_DAYS + pki.BACKDATE_DAYS))
+        self.assertLess(leaf.not_valid_before_utc, dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=1))
+        self.assertEqual(leaf.issuer, issuing.subject)
+        self.assertEqual(key.stat().st_mode & 0o077, 0)
+
+    def test_known_name_does_not_reissue(self):
+        chain, _ = self.issuer.ensure("stable.example.net")
+        serial = self.load(chain)[0].serial_number
+        for covered in ("www.example.net", "example.net", "STABLE.example.net."):
+            self.issuer.ensure(covered)
+        self.assertEqual(self.load(chain)[0].serial_number, serial)
+        self.issuer.ensure("new.example.net")  # an uncovered name reissues the site certificate
+        self.assertNotEqual(self.load(chain)[0].serial_number, serial)
+
+    def test_two_sites_two_keys(self):
+        _, key_a = self.issuer.ensure("alpha.test")
+        _, key_b = self.issuer.ensure("beta.test")
+        self.assertNotEqual(key_a.read_bytes(), key_b.read_bytes())
+
+    def test_ip_address_certificate(self):
+        chain, _ = self.issuer.ensure("127.0.0.1")
+        san = self.load(chain)[0].extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        self.assertEqual([str(a) for a in san.get_values_for_type(x509.IPAddress)], ["127.0.0.1"])
+
+    def test_chain_verifies_only_under_the_root(self):
+        chain, key = self.issuer.ensure("verify.test")
+        server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server.load_cert_chain(chain, key)
+        listener = socket.create_server(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+        def handshake(client_context, name):
+            import threading
+
+            def serve():
+                conn, _ = listener.accept()
+                try:
+                    server.wrap_socket(conn, server_side=True).close()
+                except (ssl.SSLError, OSError):
+                    conn.close()
+
+            thread = threading.Thread(target=serve)
+            thread.start()
+            try:
+                with client_context.wrap_socket(socket.create_connection(("127.0.0.1", port)), server_hostname=name):
+                    return True
+            finally:
+                thread.join()
+
+        trusted = ssl.create_default_context(cafile=str(self.dir / "root" / "root.crt"))
+        self.assertTrue(handshake(trusted, "verify.test"))
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            handshake(trusted, "other-name.test")
+        listener.close()
+
+    def test_site_grouping_table(self):
+        cases = {"example.com": "example.com", "a.b.c.example.com": "example.com", "EXAMPLE.com.": "example.com",
+                 "www.bbc.co.uk": "bbc.co.uk", "x.y.com.au": "y.com.au", "single": "single", "192.168.1.9": "192.168.1.9"}
+        for host, site in cases.items():
+            self.assertEqual(pki.site_of(host), site, host)
+
+
+class DnsPackets(unittest.TestCase):
+    def setUp(self):
+        self.resolver = Resolver("10.9.0.2")
+
+    def packet(self, name, qtype=1, qclass=1, flags=0x0100, ident=0x1234):
+        body = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\x00"
+        return struct.pack("!HHHHHH", ident, flags, 1, 0, 0, 0) + body + struct.pack("!HH", qtype, qclass)
+
+    def test_a_answer_fields(self):
+        reply = answer(self.resolver, self.packet("Example.COM"))
+        ident, flags, questions, answers = struct.unpack("!HHHH", reply[:8])
+        self.assertEqual((ident, questions, answers), (0x1234, 1, 1))
+        self.assertTrue(flags & 0x8000 and flags & 0x0400 and flags & 0x0100)
+        self.assertEqual(flags & 0x000F, 0)
+        self.assertEqual(reply[-4:], socket.inet_aton("10.9.0.2"))
+        self.assertEqual(struct.unpack("!I", reply[-10:-6])[0], 300)
+
+    def test_other_types_are_empty_noerror(self):
+        for qtype in (28, 15, 16, 2, 6, 12, 255):
+            reply = answer(self.resolver, self.packet("example.com", qtype))
+            self.assertEqual(struct.unpack("!HHHH", reply[:8])[3], 0, qtype)
+            self.assertEqual(struct.unpack("!H", reply[2:4])[0] & 0x000F, 0)
+
+    def test_non_internet_class_gets_no_address(self):
+        self.assertEqual(struct.unpack("!HHHH", answer(self.resolver, self.packet("example.com", qclass=3))[:8])[3], 0)
+
+    def test_junk_is_dropped_or_formerr(self):
+        self.assertIsNone(answer(self.resolver, b""))
+        self.assertIsNone(answer(self.resolver, b"\x00" * 11))
+        self.assertIsNone(answer(self.resolver, self.packet("x.test", flags=0x8000)))  # a response, not a query
+        two_questions = bytearray(self.packet("x.test"))
+        two_questions[4:6] = b"\x00\x02"
+        self.assertIsNone(answer(self.resolver, bytes(two_questions)))
+        truncated = self.packet("example.com")[:-6]
+        self.assertEqual(struct.unpack("!H", answer(self.resolver, truncated)[2:4])[0] & 0x000F, 1)
+        compressed = struct.pack("!HHHHHH", 1, 0x0100, 1, 0, 0, 0) + b"\xc0\x0c" + struct.pack("!HH", 1, 1)
+        self.assertEqual(struct.unpack("!H", answer(self.resolver, compressed)[2:4])[0] & 0x000F, 1)
+
+    def test_recursion_flag_is_echoed_not_invented(self):
+        reply = answer(self.resolver, self.packet("example.com", flags=0))
+        self.assertFalse(struct.unpack("!H", reply[2:4])[0] & 0x0100)
+
+    def test_tcp_transport(self):
+        server = DnsServer(self.resolver, "127.0.0.1", 0)
+        server.start()
+        try:
+            query = self.packet("tcp.example.com")
+            with socket.create_connection(("127.0.0.1", server.port), 3) as sock:
+                sock.sendall(struct.pack("!H", len(query)) + query)
+                size = struct.unpack("!H", sock.recv(2))[0]
+                reply = sock.recv(size)
+            self.assertEqual(reply[-4:], socket.inet_aton("10.9.0.2"))
+        finally:
+            server.stop()
+
+    def test_plan_addresses_stay_inside_pools(self):
+        import ipaddress
+        with tempfile.TemporaryDirectory() as tmp:
+            plan = Path(tmp) / "plan.json"
+            plan.write_text(json.dumps({"pools": ["198.18.0.0/24", "203.0.113.0/28"]}))
+            resolver = Resolver("10.9.0.2", plan)
+            pools = [ipaddress.ip_network("198.18.0.0/24"), ipaddress.ip_network("203.0.113.0/28")]
+            for index in range(300):
+                address = resolver.address(f"site{index}.example")
+                pool = next(p for p in pools if address in p)
+                self.assertNotIn(address, (pool.network_address, pool.broadcast_address))
+
+
+class Rendering(unittest.TestCase):
+    def setUp(self):
+        self.catalog = Catalog()
+        self.renderer = Renderer(self.catalog)
+
+    def test_every_category_has_text_and_sections(self):
+        self.assertEqual(set(CATEGORIES), set(TOPICS))
+        self.assertEqual(set(CATEGORIES), set(SECTIONS))
+
+    def test_every_catalog_site_renders_every_page_kind(self):
+        for host in self.catalog.hosts:
+            for path, kind in (("/", None), ("/s/anything", "section"), ("/a/some-item-123456", "item"), ("/search?q=x", "search")):
+                page, got = self.renderer.page(host, path)
+                if kind:
+                    self.assertEqual(got, kind, (host, path))
+                self.assertTrue(page.startswith("<!doctype html>"))
+                self.assertIn("</html>", page)
+                self.assertGreaterEqual(page.count("<a "), 10, (host, path))
+
+    def test_cross_links_never_point_at_the_same_site(self):
+        for host in ("cnn.com", "google.com", "calder-bank.com"):
+            page, _ = self.renderer.page(host, "/")
+            aside = page[page.index("<aside>"):page.index("</aside>")]
+            self.assertNotIn(f"https://{host}/", aside)
+
+    def test_catalog_file_is_well_formed(self):
+        rows = json.loads((ROOT / "hollownet" / "data" / "sites.json").read_text())["sites"]
+        self.assertEqual(len({r["host"] for r in rows}), len(rows))
+        for row in rows:
+            self.assertIn(row["category"], CATEGORIES)
+            self.assertEqual(row["host"], row["host"].lower())
+            self.assertTrue(row["title"])
+        self.assertGreaterEqual(sum(1 for r in rows if not r["real"]), 30)
+
+    def test_export_has_every_site(self):
+        exported = self.catalog.export(":8443")
+        self.assertEqual(len(exported), len(self.catalog.hosts))
+        self.assertTrue(all(row["url"].endswith(":8443/") for row in exported))
+
+    def test_svg_is_bounded_and_stable(self):
+        huge = svg("seed", "name", 10**6, 10**6)
+        self.assertIn('width="1920" height="1080"', huge)
+        self.assertIn('width="16" height="16"', svg("seed", "name", 0, 0))
+        self.assertEqual(svg("seed", "a", 64, 64), svg("seed", "a", 64, 64))
+        self.assertNotEqual(svg("seed", "a", 64, 64), svg("seed", "b", 64, 64))
+
+    def test_css_varies_by_category(self):
+        self.assertIn("Georgia", css(10, "news"))
+        self.assertNotIn("Georgia", css(10, "shop"))
+        self.assertIn("#101114", css(10, "video"))
+
+    def test_home_title_is_not_doubled(self):
+        page, _ = self.renderer.page("cnn.com", "/")
+        self.assertIn("<title>CNN</title>", page)
+        self.assertIn(" | CNN</title>", self.renderer.page("cnn.com", "/s/world")[0])
+
+    def test_titles_are_escaped(self):
+        page, _ = self.renderer.page("x.test", "/a/%3Cb%3Ebold")
+        self.assertNotIn("<b>bold", page)
+
+
+class PackHelpers(unittest.TestCase):
+    def test_key_normalization(self):
+        self.assertEqual(key_of("https://WWW.Example.com:8443/a/b?x=1#frag"), "www.example.com/a/b?x=1")
+        self.assertEqual(key_of("https://example.com"), "example.com/")
+        self.assertEqual(key_of("//example.com/p"), "example.com/p")
+
+    def test_stub_table(self):
+        self.assertEqual(stub_for("/x", "image")[1], "image/gif")
+        self.assertEqual(stub_for("/x.PNG", "")[1], "image/gif")
+        self.assertEqual(stub_for("/x", "style")[1], "text/css")
+        self.assertEqual(stub_for("/x.woff2", "")[1], "font/woff2")
+        self.assertEqual(stub_for("/x.json", "")[2], b"{}")
+        self.assertEqual(stub_for("/x", "video")[0], 404)
+        self.assertEqual(stub_for("/x", "empty")[0], 204)
+        self.assertIsNone(stub_for("/page", ""))
+        self.assertIsNone(stub_for("/page.js", "document"))
+
+    def test_missing_folder_and_corrupt_manifest(self):
+        self.assertEqual(PackStore(None).packs, {})
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(PackStore(Path(tmp) / "absent").packs, {})
+            bad = Path(tmp) / "bad.test"
+            bad.mkdir()
+            (bad / "manifest.json").write_text("{not json")
+            empty = Path(tmp) / "empty.test"
+            empty.mkdir()
+            (empty / "manifest.json").write_text(json.dumps({"site": "empty.test", "start": "https://empty.test/", "entries": {}}))
+            store = PackStore(Path(tmp))
+            self.assertEqual(store.packs, {})
+            self.assertIsNone(store.find("bad.test", "/"))
+            self.assertIsNone(store.site_for("empty.test"))
+
+
+class ListParsing(unittest.TestCase):
+    def test_ranking_formats(self):
+        self.assertEqual(lists.read_ranking("1,a.com\n2,b.com\n"), [(1, "a.com"), (2, "b.com")])
+        self.assertEqual(lists.read_ranking("domain\nA.com\n\nb.com\n"), [(1, "a.com"), (3, "b.com")])
+        self.assertEqual(lists.read_ranking("rank,domain\n7,x.org\n"), [(7, "x.org")])
+        self.assertEqual(lists.read_ranking(""), [])
+        self.assertEqual(len(lists.read_ranking("1,a.com\n2,b.com\n3,c.com\n", limit=2)), 2)
+
+    def test_fetch_unpacks_zip_and_trims(self):
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, "w") as handle:
+            handle.writestr("top-1m.csv", "".join(f"{i},site{i}.com\n" for i in range(1, 50)))
+
+        class Reply(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch("urllib.request.urlopen", return_value=Reply(archive.getvalue())):
+            path = lists.fetch("tranco", Path(tmp), limit=10)
+            self.assertEqual(path.read_text().splitlines()[-1], "10,site10.com")
+
+    def test_sources_are_https(self):
+        self.assertTrue(all(url.startswith("https://") for url in lists.SOURCES.values()))
+
+
+class CommandLine(unittest.TestCase):
+    def run_cli(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = cli.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_pki_then_issue_then_plan_and_lists(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state = str(Path(tmp) / "state")
+            code, out, _ = self.run_cli("pki", "init", "--state", state, "--org", "Cli Lab")
+            self.assertEqual(code, 0)
+            self.assertIn("Cli Lab Root CA", json.loads(out)["root_cn"])
+            code, out, _ = self.run_cli("pki", "issue", "one.test", "two.test", "--state", state)
+            self.assertEqual((code, len(out.split())), (0, 2))
+            code, out, _ = self.run_cli("plan", "--packs", str(Path(tmp) / "none"), "--mode", "reserved",
+                                        "--out", str(Path(tmp) / "plan.json"), "--print-routes")
+            self.assertEqual(code, 0)
+            self.assertIn("ip route replace local 198.18.0.0/15 dev lo", out)
+            folder = Path(tmp) / "lists"
+            self.assertEqual(self.run_cli("lists", "merge", "--dir", str(folder))[0], 2)
+            folder.mkdir()
+            (folder / "a.csv").write_text("1,a.com\n2,b.com\n")
+            (folder / "b.csv").write_text("1,b.com\n2,c.com\n")
+            code, out, _ = self.run_cli("lists", "merge", "--dir", str(folder), "--top", "2")
+            self.assertEqual((code, json.loads(out)["in_every_list"]), (0, 1))
+            self.assertTrue((folder / "merged.diff.json").exists())
+
+    def test_serve_without_pki_explains(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            code, _, err = self.run_cli("serve", "--state", tmp)
+            self.assertEqual(code, 2)
+            self.assertIn("pki init", err)
+
+    def test_catalog_and_version(self):
+        code, out, _ = self.run_cli("catalog")
+        self.assertEqual(len(json.loads(out)), len(Catalog().hosts))
+        with self.assertRaises(SystemExit):
+            self.run_cli("--version")
+
+    def test_module_entry_point(self):
+        done = subprocess.run([sys.executable, "-m", "hollownet", "--version"], cwd=ROOT, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0)
+        self.assertRegex(done.stdout.strip(), r"^\d+\.\d+\.\d+$")
+
+
+class ReleaseCheck(unittest.TestCase):
+    def test_flags_planted_secrets_and_passes_clean_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "tools").mkdir()
+            (repo / "tools" / "release_check.py").write_text((ROOT / "tools" / "release_check.py").read_text())
+            subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+            (repo / "ok.txt").write_text("nothing to see\n")
+
+            def run():
+                return subprocess.run([sys.executable, "tools/release_check.py"], cwd=repo, capture_output=True, text=True)
+
+            self.assertEqual(run().returncode, 0)
+            marker = "-----BEGIN " + "PRIVATE KEY-----"
+            (repo / "leak.txt").write_text(marker + "\nhost box." + "example-tailnet.ts" + ".net\n")
+            (repo / ".local").mkdir()
+            (repo / ".local" / "denylist.txt").write_text("forbiddenword\n")
+            (repo / ".gitignore").write_text("/.local/\n")
+            (repo / "note.md").write_text("mentions ForbiddenWord here\n")
+            result = run()
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("private key", result.stdout)
+            self.assertIn("tailnet name", result.stdout)
+            self.assertIn("denied term", result.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

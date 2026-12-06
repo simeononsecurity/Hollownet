@@ -1,13 +1,18 @@
 # Build from the repository root: docker build -f deploy/Dockerfile -t hollownet:local .
 FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
-RUN pip install --no-cache-dir "cryptography>=42"
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir -r /tmp/requirements.txt \
+    && useradd --system --uid 10001 --home-dir /data hollownet \
+    && mkdir -p /data/state /data/packs \
+    && chown -R hollownet:hollownet /data
 WORKDIR /app
 COPY hollownet/ /app/hollownet/
-COPY deploy/entrypoint.sh /entrypoint.sh
-RUN chmod +x /entrypoint.sh
+COPY --chmod=0755 deploy/entrypoint.sh /entrypoint.sh
+# Runs unprivileged. Docker lets container users bind ports 80, 443, and 53.
+USER hollownet
 VOLUME ["/data/state", "/data/packs"]
 EXPOSE 80 443 53/udp 53/tcp
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1/_hn/health',timeout=2)"
+HEALTHCHECK --interval=30s --timeout=3s CMD ["python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1/_hn/health',timeout=2)"]
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["serve"]

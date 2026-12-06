@@ -1,0 +1,2 @@
+# Runtime dependency of the service. Dependabot keeps this current.
+cryptography==51.0.1

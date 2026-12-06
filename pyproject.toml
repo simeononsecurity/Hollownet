@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hollownet"
-version = "0.2.0"
+version = "0.3.0"
 description = "An offline internet for bots: every name resolves, every site has its own valid certificate, every page has links."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,6 +14,35 @@ dependencies = ["cryptography>=42"]
 [project.optional-dependencies]
 scrape = ["playwright>=1.45"]
 
+[tool.ruff]
+line-length = 140
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S"]
+ignore = [
+    "S101",  # asserts are fine in tests
+    "S104",  # the service binds every interface on purpose
+    "S311",  # random builds page content, never secrets
+    "S324",  # no weak hashes are used for security; flag left off for content hashing helpers
+    "S603", "S607",  # the release check calls git with fixed arguments
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S", "E501"]
+"hollownet/render.py" = ["E501"]   # inline CSS and markup
+"hollownet/packs.py" = ["E501"]
+"hollownet/scrape.py" = ["E501", "S110", "S112"]  # the crawl is best effort: one bad response must not stop a site
+"tools/browser_walk.py" = ["S310"]
+
+[tool.coverage.run]
+source = ["hollownet"]
+omit = ["hollownet/scrape.py"]  # needs a browser; covered by the browser job
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+
 [project.scripts]
 hollownet = "hollownet.__main__:main"
 
@@ -22,3 +51,6 @@ packages = ["hollownet"]
 
 [tool.setuptools.package-data]
 hollownet = ["data/*.json"]
+
+[tool.bandit]
+skips = ["B104", "B311"]  # binds every interface on purpose; random builds page content only

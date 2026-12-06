@@ -137,7 +137,8 @@ class Service(unittest.TestCase):
         conn.close()
 
     def test_post_stores_nothing(self):
-        import http.client, socket
+        import http.client
+        import socket
         sock = self.ctx.wrap_socket(socket.create_connection(("127.0.0.1", self.app.https_port)), server_hostname="facebook.com")
         conn = http.client.HTTPConnection("127.0.0.1", self.app.https_port)
         conn.sock = sock

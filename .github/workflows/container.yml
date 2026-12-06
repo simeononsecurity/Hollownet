@@ -1,0 +1,63 @@
+name: Container
+
+# Builds and tests the image. Never pushes it to a registry.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "12 6 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Lint, build, scan, smoke test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: deploy/Dockerfile
+      - name: Build the image through the compose file
+        run: docker compose -f deploy/compose.yaml build
+      - name: Scan the image for known vulnerabilities
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: hollownet:local
+          format: sarif
+          output: trivy-image.sarif
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+      - name: Scan the deploy files for misconfiguration
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: deploy
+          severity: CRITICAL,HIGH
+          exit-code: "1"
+      - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always() && hashFiles('trivy-image.sarif') != ''
+        with:
+          sarif_file: trivy-image.sarif
+          category: trivy-image
+      - name: Smoke test, direct mode
+        run: |
+          docker compose -f deploy/compose.yaml up -d
+          for i in $(seq 1 30); do curl -fs http://127.0.0.1/_hn/health && break; sleep 1; done
+          curl -fs http://127.0.0.1/_hn/root.crt -o root.crt
+          curl -fs --cacert root.crt --resolve calder-bank.com:443:127.0.0.1 https://calder-bank.com/ | grep -q "<title>Calder Bank"
+          test "$(docker compose -f deploy/compose.yaml exec -T hollownet id -u)" = "10001"
+          docker compose -f deploy/compose.yaml down
+      - name: Smoke test, Caddy mode with HTTP/2
+        run: |
+          docker compose -f deploy/compose.caddy.yaml up -d
+          for i in $(seq 1 40); do curl -fs --cacert root.crt --resolve calder-bank.com:443:127.0.0.1 https://calder-bank.com/ -o /dev/null && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_version}' --cacert root.crt --resolve calder-bank.com:443:127.0.0.1 https://calder-bank.com/)" = "2"
+          docker compose -f deploy/compose.caddy.yaml down -v

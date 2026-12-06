@@ -1,15 +1,18 @@
-# Fill in the addresses OpenTofu printed, then:
+# Fill in the management IPs OpenTofu's guests leased on the mgmt bridge, then:
 #   ansible-playbook -i inventory.ini site.yml
+# The client's interface names are distro-specific; set client_interface to the
+# edge's client-side NIC (for example eth1 on an Ubuntu cloud image, ens19 on Debian).
 [service]
-hollownet-service ansible_host=10.9.0.2
+hollownet-service ansible_host=MGMT_IP_OF_SERVICE
 
 [edge]
-hollownet-edge ansible_host=10.9.1.1
+hollownet-edge ansible_host=MGMT_IP_OF_EDGE client_interface=eth1
 
 [clients]
-hollownet-client-linux ansible_host=CLIENT_DHCP_IP
+hollownet-client-linux ansible_host=MGMT_IP_OF_CLIENT
 
 [all:vars]
 ansible_user=lab
+ansible_ssh_private_key_file=~/.ssh/id_ed25519
 ansible_python_interpreter=/usr/bin/python3
-service_ip=10.9.0.2
+ansible_ssh_common_args=-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null

@@ -39,8 +39,8 @@ module "service" {
   template_id  = var.debian_template_id
   cores        = 4
   memory       = 4096
-  bridges      = [var.transit_bridge]
-  ip_addresses = ["10.9.0.2/24"]
+  bridges      = compact([var.mgmt_bridge, var.transit_bridge])
+  ip_addresses = compact([var.mgmt_bridge != "" ? "dhcp" : "", "10.9.1.2/24"])
   gateway      = ""
   ssh_key      = var.ssh_public_key
 }
@@ -53,8 +53,8 @@ module "edge" {
   template_id  = var.debian_template_id
   cores        = 2
   memory       = 2048
-  bridges      = [var.client_bridge, var.transit_bridge]
-  ip_addresses = ["10.9.0.1/24", "10.9.1.1/24"]
+  bridges      = compact([var.mgmt_bridge, var.client_bridge, var.transit_bridge])
+  ip_addresses = compact([var.mgmt_bridge != "" ? "dhcp" : "", "10.9.0.1/24", "10.9.1.1/24"])
   gateway      = ""
   ssh_key      = var.ssh_public_key
 }
@@ -67,11 +67,12 @@ module "client_linux" {
   template_id  = var.debian_template_id
   cores        = 2
   memory       = 2048
-  bridges      = [var.client_bridge]
-  ip_addresses = ["dhcp"]
+  bridges      = compact([var.mgmt_bridge, var.client_bridge])
+  ip_addresses = compact([var.mgmt_bridge != "" ? "dhcp" : "", "dhcp"])
   gateway      = ""
   ssh_key      = var.ssh_public_key
 }
 
-output "service_ip" { value = "10.9.0.2" }
+output "service_ip" { value = "10.9.1.2" }
 output "edge_client_ip" { value = "10.9.0.1" }
+output "edge_transit_ip" { value = "10.9.1.1" }

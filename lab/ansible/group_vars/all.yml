@@ -1,7 +1,14 @@
-service_ip: "10.9.0.2"
+service_ip: "10.9.1.2"
+service_network: "10.9.1.0/24"
 client_network: "10.9.0.0/24"
+client_gateway: "10.9.0.1"
+edge_transit_ip: "10.9.1.1"
 # Path to the Hollownet source tree, copied to the service host.
 hollownet_src: "../.."
 # real: crawled hosts keep their public addresses (isolated networks only).
 # reserved: benchmark ranges, safe anywhere.
 address_plan_mode: "real"
+# When false, DNS answers every name with service_ip, so clients reach the
+# service directly through the edge router. Set true only with the routed BGP
+# topology (content routers advertising the plan's pools). See lab/README.md.
+use_address_plan: false

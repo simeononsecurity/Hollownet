@@ -1,4 +1,21 @@
 # Trusts the lab root so the client's tools and browsers see valid certificates.
+- name: Wait for the edge router on the client network (DHCP lease and forwarding up)
+  command: ping -c1 -W2 {{ client_gateway }}
+  register: edge_ping
+  until: edge_ping.rc == 0
+  retries: 20
+  delay: 3
+  changed_when: false
+
+- name: Route the service network through the edge router
+  command: ip route replace {{ service_network }} via {{ client_gateway }}
+  changed_when: false
+
+- name: Point DNS at the Hollownet service so names resolve inside the simulation
+  copy:
+    content: "nameserver {{ service_ip }}\n"
+    dest: /etc/resolv.conf
+
 - name: Fetch the lab root certificate from the service
   get_url:
     url: "http://{{ service_ip }}/_hn/root.crt"

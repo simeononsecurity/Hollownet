@@ -335,8 +335,9 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
             start = f"https://{domain}/" if port == 443 else f"https://{domain}:{port}/"
         links = await visit(start)
         first = next(iter(entries.values()))
-        if len((blobs / first["blob"]).read_bytes()) < MIN_PAGE_BYTES or len(links) < MIN_PAGE_LINKS:
-            # A block page or an empty shell is worse than a generated site. Keep no pack.
+        if len((blobs / first["blob"]).read_bytes()) < MIN_PAGE_BYTES and len(links) < MIN_PAGE_LINKS:
+            # A block page or an empty shell is both short and nearly linkless. A page that
+            # clears either bar is a real page worth keeping, even a compact one.
             entries.clear()
             result["pages"] = 0
             raise RuntimeError("blocked or empty start page, no pack kept")

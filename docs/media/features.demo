@@ -1,0 +1,15 @@
+# Internalize one company's website, then serve custom and random content
+python3 -m hollownet pki init --state state --discard-root-key
+@mkdir -p custom/promo.acme.test
+@printf '<!doctype html><title>Acme promo</title><h1>Acme winter sale</h1><p>Operator-placed landing page.</p>' > custom/promo.acme.test/index.html
+@printf 'PAYLOAD-BYTES' > custom/promo.acme.test/update.bin
+python3 -m hollownet serve --state state --custom custom --random-host bot.lab --quiet &
+@sleep 2
+R="--cacert state/pki/root/root.crt --connect-to ::127.0.0.1:"
+# A custom operator page served verbatim at the top priority
+curl -s $R https://promo.acme.test/ | grep -o '<h1>[^<]*'
+# A random host: a brand-new page on every request (compare two hashes)
+curl -s $R https://bot.lab/ | md5sum | cut -c1-12
+curl -s $R https://bot.lab/ | md5sum | cut -c1-12
+# Any name still resolves and gets its own valid certificate
+echo | openssl s_client -connect 127.0.0.1:443 -servername shop.internal.test 2>/dev/null | openssl x509 -noout -subject

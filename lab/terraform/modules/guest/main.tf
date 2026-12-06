@@ -1,7 +1,10 @@
 # One cloned guest with one or more NICs. Clone from a cloud-init Debian template.
 terraform {
   required_providers {
-    proxmox = { source = "bpg/proxmox", version = ">= 0.66" }
+    proxmox = {
+      source  = "bpg/proxmox"
+      version = ">= 0.66"
+    }
   }
 }
 

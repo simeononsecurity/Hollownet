@@ -44,6 +44,10 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 
 ![Quick start in a terminal: create the authority, start the service, fetch two sites, compare certificates, audit](docs/media/quickstart.gif)
 
+One operator-placed page, a host that serves a new random page every request, and a certificate for any name you ask for:
+
+![Custom page served verbatim, a random host returning two different hashes, and a per-site certificate](docs/media/features.gif)
+
 ## How it works
 
 ```mermaid
@@ -200,6 +204,8 @@ docker compose -f lab/router/compose.yaml up -d
 ```
 
 The generator builds an edge router, transit routers, and content routers in the private AS range from 64512. Content routers advertise the site prefixes they own and route them to the service. A traceroute from a client then shows several hops across distinct autonomous systems. Details: [lab/README.md](lab/README.md).
+
+![Generating the FRR topology, then two autonomous systems establishing eBGP and exchanging routes](docs/media/routing.gif)
 
 ## Lab build
 

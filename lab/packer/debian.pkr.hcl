@@ -12,23 +12,49 @@ packer {
 
 variable "pve_url" { type = string }
 variable "pve_node" { type = string }
-variable "pve_insecure" { type = bool, default = true }
+variable "pve_insecure" {
+  type    = bool
+  default = true
+}
+variable "pve_username" {
+  type    = string
+  default = "root@pam"
+}
+variable "pve_token" {
+  type        = string
+  description = "Proxmox API token, e.g. user@pve!packer=SECRET. Pass with PKR_VAR_pve_token, not in a file."
+  sensitive   = true
+}
 variable "iso_file" { type = string }       # e.g. cephfs:iso/debian-13.1.0-amd64-netinst.iso
-variable "template_id" { type = number, default = 9000 }
-variable "storage" { type = string, default = "local-lvm" }
-variable "ssh_password" { type = string, default = "lab" }
+variable "template_id" {
+  type    = number
+  default = 9000
+}
+variable "storage" {
+  type    = string
+  default = "local-lvm"
+}
+variable "ssh_password" {
+  type    = string
+  default = "lab"
+}
 
 source "proxmox-iso" "debian" {
   proxmox_url              = var.pve_url
   insecure_skip_tls_verify = var.pve_insecure
+  username                 = var.pve_username
+  token                    = var.pve_token
   node                     = var.pve_node
   vm_id                    = var.template_id
   vm_name                  = "hollownet-debian-template"
   template_description     = "Hollownet lab base, Debian 13 cloud-init"
 
-  iso_file     = var.iso_file
-  iso_storage_pool = "local"
-  unmount_iso  = true
+  boot_iso {
+    type         = "scsi"
+    iso_file     = var.iso_file
+    iso_storage_pool = "local"
+    unmount      = true
+  }
 
   cores  = 2
   memory = 2048

@@ -37,20 +37,26 @@ CI runs the same commands. Coverage must stay at or above 80 percent.
 
 ## Recording the demos
 
-Both GIFs in the README come from real runs.
+All four GIFs in the README come from real runs.
 
 ```sh
-# Terminal demo: runs the commands in the demo file and renders their real output
+# Quick start (terminal): runs the commands and renders their real output
 python3 tools/record_terminal.py docs/media/quickstart.demo docs/media/quickstart.gif
 
-# Browser demo: needs a running service on 443 and the lab root trusted by the browser
+# Features (terminal): custom page, random host, per-site certificate; no browser needed
+python3 tools/record_terminal.py docs/media/features.demo docs/media/features.gif
+
+# Routing (terminal): router generation plus a live two-AS eBGP session; needs Docker and the FRR image
+python3 tools/record_terminal.py docs/media/routing.demo docs/media/routing.gif
+
+# Browser: needs a running service on 443 and the lab root trusted by the browser
 python3 tools/record_demo.py --out docs/media/browse.gif --clicks 1 \
   --hosts findarrow.com,harborline-news.com,brightcart-market.com,reelnest.tv,stonebridge-university.edu \
   --start "https://findarrow.com/search?q=harbor+weather" --start https://harborline-news.com/ \
   --start https://brightcart-market.com/ --start https://reelnest.tv/ --start https://stonebridge-university.edu/
 ```
 
-Record only generated sites with invented names for anything published. Both tools need `pillow`.
+Record only generated sites with invented names for anything published. All need `pillow`; the browser demo needs a browser and the routing demo needs Docker.
 
 ## Workflows
 

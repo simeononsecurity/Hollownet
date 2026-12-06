@@ -235,7 +235,7 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
         await context.route(re.compile(r"^https?://"), guard)
     page = await context.new_page()
     result = {"domain": domain, "site": site, "pages": 0, "assets": 0, "bytes": 0, "depth": 0,
-              "media": 0, "stopped": "done", "error": None}
+              "media": 0, "scrolled": 0, "stopped": "done", "error": None}
     started = time.monotonic()
 
     def store(url: str, body: bytes, ctype: str, is_page: bool = False):
@@ -267,6 +267,7 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
         except Exception:
             pass
         snap = await page.evaluate(SNAPSHOT_JS, max_scroll)
+        result["scrolled"] = max(result["scrolled"], int(snap.get("scrolled", 0)))
         # Scrolling triggers lazy image and media loads. Let them arrive before we read responses.
         try:
             await page.wait_for_load_state("networkidle", timeout=6000)

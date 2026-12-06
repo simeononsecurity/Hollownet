@@ -16,6 +16,7 @@ Infrastructure as code for a Hollownet lab on Proxmox VE, plus a standalone rout
 ```sh
 # 1. One base template on the node
 cd packer && cp debian.auto.pkrvars.hcl.example debian.auto.pkrvars.hcl   # edit it
+export PKR_VAR_pve_token='user@pve!packer=SECRET'                        # never in a file
 packer init . && packer build -var-file=debian.auto.pkrvars.hcl .
 
 # 2. Bridges and guests
@@ -46,7 +47,7 @@ On Proxmox, point the `edge_router` role at the generated configs (`frr_config_d
 
 ## Security notes
 
-- The API token for OpenTofu is read from `PROXMOX_VE_API_TOKEN`. Never put it in a `.tfvars` file. Scope it to a dedicated role and resource pool.
+- API tokens for OpenTofu (`PROXMOX_VE_API_TOKEN`) and Packer (`PKR_VAR_pve_token`) come from the environment, never a file. Scope each to a dedicated role and resource pool.
 - The service host runs the authority without the root key (`pki init --discard-root-key`).
 - Real-address mode (`address_plan_mode: real`) is safe only because no bridge has an uplink. Confirm isolation before you apply it.
 - These files are templates. Fill the `.example` copies; the real ones are git-ignored.

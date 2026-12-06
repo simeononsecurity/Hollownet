@@ -1,0 +1,20 @@
+# Generate a routed internet from an address plan: FRR routers with eBGP
+python3 -m hollownet plan --mode reserved --packs /tmp/none --out /tmp/plan.json
+python3 -m hollownet router --plan /tmp/plan.json --transit 3 --content 4 --out /tmp/routers
+# Each router gets an FRR config. Here is the edge router:
+sed -n '6,13p' /tmp/routers/edge/frr.conf
+# Bring up two autonomous systems and watch eBGP exchange routes
+@docker rm -f r1 r2 >/dev/null 2>&1; docker network rm hnbgp >/dev/null 2>&1; docker network create --subnet 172.30.0.0/24 hnbgp >/dev/null 2>&1
+@rm -rf /tmp/d1 /tmp/d2; mkdir -p /tmp/d1 /tmp/d2
+@for n in 1 2; do printf 'zebra=yes\nbgpd=yes\nstaticd=yes\n' > /tmp/d$n/daemons; done
+@printf 'frr version 10.5\nfrr defaults traditional\nhostname as64512\nrouter bgp 64512\n bgp router-id 172.30.0.11\n no bgp ebgp-requires-policy\n neighbor 172.30.0.12 remote-as 64513\n address-family ipv4 unicast\n  network 10.1.0.0/24\n exit-address-family\n' > /tmp/d1/frr.conf
+@printf 'frr version 10.5\nfrr defaults traditional\nhostname as64513\nrouter bgp 64513\n bgp router-id 172.30.0.12\n no bgp ebgp-requires-policy\n neighbor 172.30.0.11 remote-as 64512\n address-family ipv4 unicast\n  network 10.2.0.0/24\n exit-address-family\n' > /tmp/d2/frr.conf
+@docker run -d --name r1 --network hnbgp --ip 172.30.0.11 --privileged -v /tmp/d1:/etc/frr quay.io/frrouting/frr:10.5.1 >/dev/null 2>&1
+@docker run -d --name r2 --network hnbgp --ip 172.30.0.12 --privileged -v /tmp/d2:/etc/frr quay.io/frrouting/frr:10.5.1 >/dev/null 2>&1
+@sleep 3; docker exec r1 ip addr add 10.1.0.1/24 dev lo 2>/dev/null; docker exec r2 ip addr add 10.2.0.1/24 dev lo 2>/dev/null
+@sleep 18
+# The eBGP session is up (State/PfxRcd shows prefixes received, not a state name)
+docker exec r1 vtysh -c "show bgp ipv4 unicast summary" | grep -E "Neighbor|172.30"
+# AS 64512 learned AS 64513's network over BGP
+docker exec r1 vtysh -c "show bgp ipv4 unicast" | grep -E "Network|10.2.0.0"
+@docker rm -f r1 r2 >/dev/null 2>&1; docker network rm hnbgp >/dev/null 2>&1

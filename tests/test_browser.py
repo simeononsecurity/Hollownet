@@ -70,13 +70,13 @@ class Crawl(unittest.TestCase):
         manifest = out / "localhost" / "manifest.json"
         return results[0], (json.loads(manifest.read_text()) if manifest.exists() else None), out
 
-    def test_scroll_cap_limits_lazy_content(self):
-        full = self.crawl("uncapped", depth=0, max_scroll=30000)[1]
-        full_count = len([k for k in full["entries"] if "lazy" in k])
-        capped = self.crawl("capped", depth=0, max_scroll=2200)[1]
-        capped_count = len([k for k in capped["entries"] if "lazy" in k])
-        self.assertEqual(full_count, 6)
-        self.assertLess(capped_count, full_count)  # a short cap loads fewer below-the-fold images
+    def test_scroll_cap_is_honored_and_full_scroll_captures_lazy_images(self):
+        # The crawler must not scroll past the cap, and a full scroll loads every lazy image.
+        capped = self.crawl("capped", depth=0, max_scroll=1500)[0]
+        self.assertLessEqual(capped["scrolled"], 1500)
+        full_result, full_manifest, _ = self.crawl("uncapped", depth=0, max_scroll=30000)
+        self.assertGreater(full_result["scrolled"], 1500)          # it really scrolled down the tall page
+        self.assertEqual(len([k for k in full_manifest["entries"] if "lazy" in k]), 6)
 
     def test_full_scroll_snapshot_and_media(self):
         result, manifest, out = self.crawl("full", depth=0, media=True, max_asset_bytes=50_000_000)

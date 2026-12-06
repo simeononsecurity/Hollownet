@@ -1,4 +1,7 @@
-pve_url  = "https://PVE-HOST:8006/api2/json"
+pve_url      = "https://PVE-HOST:8006/api2/json"
+pve_username = "root@pam"
+# Do not put the token here. Pass it at build time:
+#   export PKR_VAR_pve_token='user@pve!packer=SECRET'
 pve_node = "pve2"
 iso_file = "cephfs:iso/debian-13.1.0-amd64-netinst.iso"
 template_id = 9000

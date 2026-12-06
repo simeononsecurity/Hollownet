@@ -3,6 +3,8 @@
 ## 0.8.0
 
 - In-environment control panel: a page at `hollownet.net` (set with `--control-host`, off with `--no-control`) lets anyone inside the simulation issue a certificate for any name, set a DNS record honored live by the responder, and upload a payload with a 0 to 100 download likelihood. Payload links then appear on generated pages at that rate and download from `/_hn/dl/<name>` on any host, so a crawling bot picks them up at random. The panel accepts and stores input, unlike the rest of the service; run it only on isolated lab networks.
+- Crawler start-page gate: the crawler now discards a start page only when it is both too short and nearly linkless, so compact but link-rich generated homes (government and search categories) are kept instead of rejected as block pages.
+- Image publishing workflow: every merge to main pushes `ghcr.io/<owner>/hollownet:dev-latest`, every published release pushes its version tag, and the highest release also moves `latest`.
 
 ## 0.7.0
 

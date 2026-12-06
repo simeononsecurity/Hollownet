@@ -28,6 +28,8 @@ def _serve(args) -> int:
     if (pki_dir / "root" / "root.key").exists():
         print("Warning: the root CA key is on this host. Move it to offline storage, or create the "
               "authority with --discard-root-key.", file=sys.stderr)
+    control_host = None if args.no_control else args.control_host
+    control_dir = (Path(args.state) / "control") if control_host else None
     app = App(pki_dir, seed=args.seed, bind=args.bind, http_port=args.http_port,
               https_port=args.https_port, redirect_http=not args.no_redirect,
               public_https_port=args.public_https_port,
@@ -35,11 +37,14 @@ def _serve(args) -> int:
               packs_dir=Path(args.packs), proxy_port=args.proxy_port,
               custom_dir=Path(args.custom), random_hosts=args.random_host,
               min_latency_ms=min_latency, max_latency_ms=max_latency,
-              latency_jitter_ms=args.latency_jitter_ms, latency_vary=args.latency_vary)
+              latency_jitter_ms=args.latency_jitter_ms, latency_vary=args.latency_vary,
+              control_host=control_host, control_dir=control_dir)
     app.start()
     dns = None
     if args.dns_port >= 0:
-        dns = DnsServer(Resolver(args.answer_ip, args.address_plan, args.seed), args.bind, args.dns_port)
+        control_dns = (control_dir / "dns.json") if control_dir else None
+        dns = DnsServer(Resolver(args.answer_ip, args.address_plan, args.seed, control_dns),
+                        args.bind, args.dns_port)
         dns.start()
     print(json.dumps({"event": "listening", "http": app.http_port, "https": app.https_port,
                       "dns": dns.port if dns else None, "sites": len(app.catalog.hosts)}),
@@ -184,6 +189,11 @@ def main(argv=None) -> int:
     serve.add_argument("--answer-ip", default="127.0.0.1", help="address every name resolves to")
     serve.add_argument("--address-plan", help="JSON file with pools and pinned hosts")
     serve.add_argument("--no-redirect", action="store_true", help="serve pages on plain HTTP too")
+    serve.add_argument("--control-host", default="hollownet.net", metavar="NAME",
+                       help="host that serves the in-environment control panel: self-service "
+                            "certificates, DNS records, and payload hosting (default: hollownet.net)")
+    serve.add_argument("--no-control", action="store_true",
+                       help="turn the control panel off")
     serve.add_argument("--quiet", action="store_true", help="no access log")
     serve.set_defaults(func=_serve)
 

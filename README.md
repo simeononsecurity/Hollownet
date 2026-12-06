@@ -17,6 +17,7 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 - [Connect clients](#connect-clients)
 - [Mirror real sites](#mirror-real-sites)
 - [Custom pages](#custom-pages)
+- [Control panel](#control-panel)
 - [Random pages for bots](#random-pages-for-bots)
 - [Address plan](#address-plan)
 - [Routed topology](#routed-topology)
@@ -40,6 +41,7 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 - **Connectivity checks.** Windows NCSI, Chrome/Android, Firefox, Apple, and Ubuntu probes answer the way the real endpoints do, so lab clients report a normal connection and show no captive-portal popup.
 - **Per-site latency.** An optional stable delay per host (`--min-latency-ms`/`--max-latency-ms`, or a named `--latency-profile` such as broadband, mobile, or satellite) so flows differ on the wire. Add `--latency-jitter-ms` to vary each response, or `--latency-vary` to give each site its own profile.
 - **Custom pages and files.** Drop an operator-supplied page, download, or red-team payload at any URL. Served verbatim at the highest priority. See [custom pages](#custom-pages).
+- **In-environment control panel.** A page at `hollownet.net` lets anyone inside the simulation issue a certificate for any name, set a DNS record, and upload a payload with a download likelihood that seeds links into generated pages. See [control panel](#control-panel).
 - **Routed topology.** Generate FRR routers with eBGP and simulated public address space from an address plan, so a bot's traffic crosses several hops and autonomous systems.
 - **Lab build.** OpenTofu, Packer, and Ansible stand up an isolated lab on Proxmox VE.
 - **Checks itself.** `audit` crawls the service and fails on any dead end, bad asset, or certificate error.
@@ -269,6 +271,25 @@ cp stage1.bin custom/files.example.com/update.bin
 
 `file` is resolved under the custom folder and cannot escape it. The overlay reloads within five seconds, no restart. Use this only inside your own isolated lab.
 
+## Control panel
+
+Custom pages need shell access to the service host. The control panel moves the same jobs inside the environment. A page at `hollownet.net` lets anyone operating in the simulation do three things from a browser, no host access:
+
+- **Issue a certificate for any name.** The panel signs it with this deployment's authority and returns the certificate and key to put on your own service in the lab.
+- **Set a DNS record.** Point a name at any address in the environment. The responder answers control records before anything else, and reads them live, no restart.
+- **Upload a payload with a download likelihood.** Set a weight from 0 to 100. Links to the payload then appear on generated pages at that rate, so a bot crawling the simulation picks it up at random. The payload downloads from `/_hn/dl/<name>` on any host.
+
+![The control panel issuing a certificate, adding a DNS record, and uploading a payload, then the payload link appearing on a generated news site](docs/media/control.gif)
+
+The panel is on by default. Change the host with `--control-host NAME`, or turn it off with `--no-control`. State lives under `<state>/control`: `dns.json` and `payloads/`.
+
+```sh
+hollownet serve --state state --control-host hollownet.net
+# panel at https://hollownet.net/ ; alt name for a second deployment: --control-host hollownet.example
+```
+
+The panel accepts input and stores it, unlike the rest of the service. Run it only on isolated lab networks. Anyone who reaches the page can issue certificates, set DNS, and host payloads.
+
 ## Use with a bot driver
 
 `GET http://<service>/_hn/catalog.json` returns every start URL with its title and site type, mirrored sites included:
@@ -295,7 +316,7 @@ Feed those URLs to the driver. From any page, a bot that clicks links keeps find
 
 Every command takes `--help`.
 
-`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--min-latency-ms`, `--max-latency-ms`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--quiet`.
+`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--min-latency-ms`, `--max-latency-ms`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--control-host` (control panel host, default hollownet.net), `--no-control` (turn the control panel off), `--quiet`.
 
 Service paths:
 
@@ -350,7 +371,7 @@ Dependabot updates Python packages, actions, and container images weekly. Action
 
 ## Roadmap
 
-- End-to-end test of the routed topology on hardware.
+The routed topology now runs end to end on hardware: the lab IaC under `lab/` stands up the client, edge router, and service across subnets, and a client reaches generated sites over the edge with per-site certificates. No open items.
 
 ## Names and trademarks
 

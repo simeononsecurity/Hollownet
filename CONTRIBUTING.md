@@ -57,6 +57,10 @@ python3 tools/record_demo.py --out docs/media/browse.gif --clicks 1 \
   --hosts findarrow.com,harborline-news.com,brightcart-market.com,reelnest.tv,stonebridge-university.edu \
   --start "https://findarrow.com/search?q=harbor+weather" --start https://harborline-news.com/ \
   --start https://brightcart-market.com/ --start https://reelnest.tv/ --start https://stonebridge-university.edu/
+
+# Control panel: needs a running service with the panel on (default). Issues a cert, adds a DNS record,
+# uploads a payload, then shows the payload link on a generated site.
+python3 tools/record_control_demo.py --port 443 --out docs/media/control.gif
 ```
 
 Record only generated sites with invented names for anything published. All need `pillow`; the browser demo needs a browser and the routing demo needs Docker.

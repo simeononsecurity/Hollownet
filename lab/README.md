@@ -7,9 +7,20 @@ Infrastructure as code for a Hollownet lab on Proxmox VE, plus a standalone rout
 | Folder | Tool | Builds |
 | --- | --- | --- |
 | `packer/` | Packer | A cloud-init Debian 13 template on the node |
-| `terraform/` | OpenTofu | Two isolated bridges and guests: service, edge router, Linux client |
+| `terraform/` | OpenTofu | Two isolated bridges and guests: service, edge router, Linux client (needs a cloud-init template) |
 | `ansible/` | Ansible | Configures the service, the edge router (DHCP, DNS, BGP), and client trust |
 | `router/` | Docker + FRR | A standalone routed topology with BGP, generated from an address plan |
+
+## Prerequisite: a cloud-init template
+
+OpenTofu clones a cloud-init enabled Debian template so it can inject the SSH key and IP. Either build one with Packer (step 1 below), or convert an existing template on the node:
+
+```sh
+# On the Proxmox node, as root: source template, new id, storage
+lab/prepare-template.sh 107 9000 local-lvm
+```
+
+Then set `debian_template_id` to the new id in `terraform.tfvars`.
 
 ## Order
 

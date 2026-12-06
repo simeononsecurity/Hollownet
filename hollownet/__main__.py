@@ -28,7 +28,8 @@ def _serve(args) -> int:
               public_https_port=args.public_https_port,
               access_log=None if args.quiet else sys.stdout,
               packs_dir=Path(args.packs), proxy_port=args.proxy_port,
-              custom_dir=Path(args.custom), random_hosts=args.random_host)
+              custom_dir=Path(args.custom), random_hosts=args.random_host,
+              min_latency_ms=args.min_latency_ms, max_latency_ms=args.max_latency_ms)
     app.start()
     dns = None
     if args.dns_port >= 0:
@@ -157,6 +158,9 @@ def main(argv=None) -> int:
     serve.add_argument("--random-host", action="append", default=[], metavar="NAME",
                        help="a host that serves a fresh random page on every request (repeatable). "
                             "A leading dot matches a subtree, e.g. .bots.lab. Also read from <custom>/random-hosts.txt")
+    serve.add_argument("--min-latency-ms", type=int, default=0, help="minimum per-response delay (wire realism)")
+    serve.add_argument("--max-latency-ms", type=int, default=0,
+                       help="maximum per-response delay; each host gets a stable delay in [min, max]")
     serve.add_argument("--seed", default="hollownet", help="changes every generated page")
     serve.add_argument("--bind", default="0.0.0.0")
     serve.add_argument("--http-port", type=int, default=80)

@@ -1,5 +1,5 @@
 pve_endpoint       = "https://PVE-HOST:8006/"
 node               = "pve2"
-debian_template_id = 9000
+debian_template_id = 9000   # must be a cloud-init enabled template (see lab/README.md); build with Packer, or run lab/prepare-template.sh
 ssh_public_key     = "ssh-ed25519 AAAA... you@lab"
 # base_vmid, client_bridge, transit_bridge keep their defaults unless they collide.

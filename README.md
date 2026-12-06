@@ -37,6 +37,8 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 - **No dead ends.** Every page links onward. An unmirrored URL of a mirrored site lands on a mirrored page of the same site. A page with too few links gains a related-links block.
 - **Stable.** The same URL always shows the same page. Change `--seed` for a different web.
 - **HTTP/2 and HTTP/3** through an optional Caddy front that issues per-host certificates under the same lab authority.
+- **Connectivity checks.** Windows NCSI, Chrome/Android, Firefox, Apple, and Ubuntu probes answer the way the real endpoints do, so lab clients report a normal connection and show no captive-portal popup.
+- **Per-site latency.** An optional stable delay per host (`--min-latency-ms`/`--max-latency-ms`) so flows differ on the wire.
 - **Custom pages and files.** Drop an operator-supplied page, download, or red-team payload at any URL. Served verbatim at the highest priority. See [custom pages](#custom-pages).
 - **Routed topology.** Generate FRR routers with eBGP and simulated public address space from an address plan, so a bot's traffic crosses several hops and autonomous systems.
 - **Lab build.** OpenTofu, Packer, and Ansible stand up an isolated lab on Proxmox VE.
@@ -121,6 +123,10 @@ Each lab client needs two settings:
 2. **Root certificate:** download `http://<any name>/_hn/root.crt` from the service, or copy `state/pki/root/root.crt`, and add it to the trust store.
 
 [docs/browser-trust.md](docs/browser-trust.md) has the commands for Windows, Debian and Ubuntu, Firefox, Chrome, and Edge, the browser policies to set (secure DNS off, QUIC off in Chrome, update pings off), and how certificate pinning behaves with a lab root.
+
+Clients report a normal internet connection automatically: Hollownet answers the Windows, Chrome, Android, Firefox, Apple, and Ubuntu connectivity probes (including the Windows NCSI DNS answer `131.107.255.255`), so no "no internet" warning or captive-portal popup appears.
+
+![Connectivity probes answered like the real endpoints, and per-site latency](docs/media/connectivity.gif)
 
 ## Mirror real sites
 
@@ -285,7 +291,7 @@ Feed those URLs to the driver. From any page, a bot that clicks links keeps find
 
 Every command takes `--help`.
 
-`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--quiet`.
+`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--min-latency-ms`, `--max-latency-ms`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--quiet`.
 
 Service paths:
 
@@ -296,7 +302,7 @@ Service paths:
 | `/_hn/ask` | Host-name check for a TLS proxy in front (`?domain=`) |
 | `/_hn/health` | Health check |
 
-The access log is one JSON object per request on standard output: time, client, host, target, status, bytes, and the kind of answer (`home`, `item`, `mirror-page`, `mirror-asset`, `mirror-remap`, `custom`, `random`, `stub`, and so on).
+The access log is one JSON object per request on standard output: time, client, host, target, status, bytes, and the kind of answer (`home`, `item`, `mirror-page`, `mirror-asset`, `mirror-remap`, `custom`, `random`, `connectivity`, `stub`, and so on).
 
 ## Tests and CI
 

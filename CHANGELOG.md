@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+- Richer site templates: four new archetypes with their own layouts, phrase banks, and styling. `blog` (post list with bylines, a post page with tags and comments), `wiki` (infobox, table of contents, section anchors, and a references list), `gov` (notice banner and a services list), and `education`. Fabricated sites now spread across thirteen categories instead of nine.
+- More connectivity-check endpoints: the alternate Apple captive hosts (`itools.info`, `ibook.info`, `airport.us`, `thinkdifferent.us`), more Google `generate_204` hosts, and a KDE check, so more client types report a normal connection.
+- Named latency profiles: `--latency-profile` picks a link class (`lan`, `broadband`, `dsl`, `mobile`, `dialup`, `satellite`). `--latency-jitter-ms` varies each response, and `--latency-vary` gives each site its own profile for a mix of fast and slow sites.
+
 ## 0.6.0
 
 - Connectivity checks: Windows NCSI, Chrome/Android `generate_204`, Firefox `detectportal`, Apple `captive.apple.com`, and Ubuntu probes answer like the real endpoints (plus the NCSI DNS pin), so lab clients report a normal connection and show no captive-portal popup.

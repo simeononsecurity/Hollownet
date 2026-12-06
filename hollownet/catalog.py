@@ -8,7 +8,8 @@ from pathlib import Path
 
 from .pki import site_of
 
-CATEGORIES = ("news", "shop", "search", "video", "social", "reference", "docs", "corporate", "forum")
+CATEGORIES = ("news", "shop", "search", "video", "social", "reference", "docs", "corporate", "forum",
+              "blog", "wiki", "gov", "education")
 DATA = Path(__file__).parent / "data" / "sites.json"
 
 

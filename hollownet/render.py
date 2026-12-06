@@ -26,6 +26,10 @@ TOPICS = {
     "docs": "installation configuration tutorial reference changelog migration plugins authentication deployment testing packaging".split(),
     "corporate": "solutions careers investors pricing customers partners security compliance support products research".split(),
     "forum": "question advice troubleshooting build setup recommendation comparison upgrade tips showcase feedback".split(),
+    "blog": "migration testing performance tooling workflow burnout rewrite launch retro habits debugging".split(),
+    "wiki": "history geography biology astronomy architecture language mathematics music geology etymology taxonomy".split(),
+    "gov": "permits licensing records assistance inspections elections transit waste taxes zoning benefits".split(),
+    "education": "admissions courses research scholarships library seminars faculty campus alumni enrollment advising".split(),
 }
 SECTIONS = {
     "news": ["World", "Local", "Business", "Technology", "Sports", "Culture", "Opinion"],
@@ -37,6 +41,10 @@ SECTIONS = {
     "docs": ["Get started", "Guides", "API", "Examples", "Community", "Releases"],
     "corporate": ["Products", "Solutions", "Customers", "Company", "Careers", "Contact"],
     "forum": ["Hot", "New", "Top", "Help", "Showcase", "Rules"],
+    "blog": ["Home", "Archive", "Tags", "About", "Feed"],
+    "wiki": ["Article", "Talk", "History", "Random", "Categories", "Help"],
+    "gov": ["Services", "Agencies", "News", "Forms", "Contact", "Help"],
+    "education": ["Admissions", "Academics", "Research", "Campus", "Library", "News"],
 }
 # Phrase banks per site type: who, did, what, tail, standalone sentences, headline shapes.
 PHRASES = json.loads((Path(__file__).parent / "data" / "phrases.json").read_text())
@@ -195,9 +203,13 @@ class Renderer:
             return (f'<div class="hero">{self._img(rng, site, 960, 320)}<h2>{html.escape(self._headline(rng, cat))}</h2>'
                     f'<p>{self._paragraph(rng, cat)}</p><a class="button" href="{html.escape(href, True)}">Learn more</a></div>'
                     + self._cards(rng, site, 6))
+        if cat == "blog":
+            return self._blog_home(rng, site)
+        if cat == "gov":
+            return self._gov_home(rng, site)
         if cat in ("shop", "video", "social"):
             return self._search_form(site) + self._cards(rng, site, rng.randint(9, 15), price=cat == "shop", video=cat == "video")
-        if cat in ("forum", "docs", "reference"):
+        if cat in ("forum", "docs", "reference", "wiki", "education"):
             return self._search_form(site) + f"<p>{self._paragraph(rng, cat)}</p>" + self._list(rng, site, rng.randint(10, 16))
         href, title = self._item_href(rng, cat)
         lead = (f'<div class="hero"><a href="{html.escape(href, True)}">{self._img(rng, site, 960, 400)}<h2>{html.escape(title)}</h2></a>'
@@ -206,6 +218,10 @@ class Renderer:
 
     def _item(self, rng, site) -> str:
         cat = site.category
+        if cat == "wiki":
+            return self._wiki_article(rng, site)
+        if cat == "blog":
+            return self._blog_post(rng, site)
         body = []
         if cat == "shop":
             body.append(f'<p class="price">${rng.randint(5, 900)}.{rng.randint(0, 99):02d}</p>'
@@ -221,6 +237,65 @@ class Renderer:
             body.append(f"<p>{text}</p>")
         related = "<h2>Related</h2>" + self._cards(rng, site, rng.randint(3, 6), price=cat == "shop", video=cat == "video")
         return '<div class="article">' + "".join(body) + "</div>" + related
+
+    # ---- archetype layouts ---------------------------------------------
+    _AUTHORS = ("Alex Rivera", "Sam Okafor", "Jordan Lee", "Priya Nair", "Chris Bauer",
+                "Dana Flores", "Mia Chen", "Noah Park")
+
+    def _byline(self, rng, site) -> str:
+        return f'<p class="byline">by {rng.choice(self._AUTHORS)} · {rng.randint(1, 900)} days ago</p>'
+
+    def _blog_home(self, rng, site) -> str:
+        posts = []
+        for _ in range(rng.randint(5, 9)):
+            href, title = self._item_href(rng, "blog")
+            posts.append(
+                f'<article class="post"><h2><a href="{html.escape(href, True)}">{html.escape(title)}</a></h2>'
+                f"{self._byline(rng, site)}<p>{self._sentence(rng, 'blog')}</p>"
+                f'<a class="more" href="{html.escape(href, True)}">Read more</a></article>')
+        return '<div class="posts">' + "".join(posts) + "</div>"
+
+    def _blog_post(self, rng, site) -> str:
+        body = [self._byline(rng, site), self._img(rng, site, 900, 360)]
+        for _ in range(rng.randint(3, 6)):
+            text = self._paragraph(rng, "blog")
+            if rng.random() < 0.4:
+                href, title = self._cross(rng, site)
+                text += f' <a href="{html.escape(href, True)}">{html.escape(title)}</a>.'
+            body.append(f"<p>{text}</p>")
+        tags = " ".join(f'<a class="tag" href="/s/tags">#{t}</a>' for t in rng.sample(TOPICS["blog"], 3))
+        comments = "".join(
+            f'<li><span class="meta">{rng.choice(("reader", "visitor", "lurker", "dev"))}</span>'
+            f'<p>{self._sentence(rng, "blog")}</p></li>' for _ in range(rng.randint(2, 5)))
+        return ('<div class="article">' + "".join(body) + f'<p class="tags">{tags}</p></div>'
+                f'<section class="comments"><h2>Comments</h2><ul>{comments}</ul></section>')
+
+    def _wiki_article(self, rng, site) -> str:
+        rows = "".join(f"<tr><th>{k}</th><td>{v}</td></tr>" for k, v in (
+            ("Type", rng.choice(("Concept", "Place", "Person", "Event", "Organism", "Work"))),
+            ("First recorded", str(rng.randint(1200, 1990))),
+            ("Region", rng.choice(("Europe", "East Asia", "the Americas", "North Africa", "South Asia"))),
+            ("Related", _cap(rng.choice(TOPICS["wiki"])))))
+        infobox = f'<aside class="infobox"><h2>{html.escape(site.title)}</h2><table>{rows}</table></aside>'
+        sections, toc = [], []
+        for _ in range(rng.randint(3, 6)):
+            h = self._headline(rng, "wiki")
+            sid = _slug(h) or f"s{rng.randrange(1000)}"
+            toc.append(f'<li><a href="#{sid}">{html.escape(h)}</a></li>')
+            sections.append(f'<h2 id="{sid}">{html.escape(h)}</h2><p>{self._paragraph(rng, "wiki")}</p>')
+        refs = "".join(f'<li>{html.escape(t)} — <a href="{html.escape(h, True)}">source</a></li>'
+                       for h, t in (self._cross(rng, site) for _ in range(rng.randint(3, 6))))
+        return (infobox + '<div class="article wiki">'
+                f'<nav class="toc"><h2>Contents</h2><ol>{"".join(toc)}</ol></nav>'
+                + "".join(sections)
+                + f'<h2 id="references">References</h2><ol class="refs">{refs}</ol></div>')
+
+    def _gov_home(self, rng, site) -> str:
+        notice = f'<div class="notice"><strong>Notice:</strong> {self._sentence(rng, "gov")}</div>'
+        services = "".join(
+            f'<li><a href="{html.escape(h, True)}">{html.escape(t)}</a><p>{self._sentence(rng, "gov")}</p></li>'
+            for h, t in (self._item_href(rng, "gov") for _ in range(rng.randint(5, 8))))
+        return notice + f'<h2>Services</h2><ul class="services">{services}</ul>'
 
     def _shell(self, site: Site, heading: str, main: str, path: str) -> str:
         hue = _digest(self.seed, site.host, "hue") % 360
@@ -242,7 +317,7 @@ class Renderer:
 
 
 def css(hue: int, category: str) -> str:
-    serif = category in ("news", "reference")
+    serif = category in ("news", "reference", "wiki", "gov")
     font = "Georgia, 'Times New Roman', serif" if serif else "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif"
     dark = category == "video"
     bg, fg, panel = ("#101114", "#eceef2", "#1b1d22") if dark else ("#f7f7f5", "#1c1d21", "#ffffff")
@@ -266,6 +341,17 @@ a{{color:var(--a)}}img{{max-width:100%;height:auto;border-radius:8px;display:blo
 .article{{background:var(--panel);border-radius:12px;padding:24px;max-width:780px}}
 aside{{margin-top:32px;padding:16px 20px;border-left:4px solid var(--a2);background:var(--panel)}}aside h2{{margin-top:0;font-size:18px}}
 footer{{padding:24px;text-align:center;font-size:13px;color:#7a7d85}}footer nav a{{margin:0 8px}}
+.post{{background:var(--panel);border-radius:10px;padding:18px 20px;margin-bottom:18px}}.post h2{{margin:0 0 4px}}
+.byline{{color:#7a7d85;font-size:13px;margin:0 0 10px}}.more{{font-weight:600}}
+.tags{{margin-top:18px}}.tag{{display:inline-block;margin-right:8px;font-size:13px;text-decoration:none}}
+.comments{{margin-top:28px;background:var(--panel);border-radius:10px;padding:16px 20px}}.comments ul{{list-style:none;padding:0}}.comments li{{border-top:1px solid #0001;padding:10px 0}}
+.infobox{{float:right;width:270px;margin:0 0 20px 24px;border:1px solid #0002;border-radius:8px;background:var(--panel);padding:12px}}
+.infobox table{{width:100%;border-collapse:collapse;font-size:14px}}.infobox th{{text-align:left;color:#7a7d85;font-weight:600;padding:3px 8px 3px 0;vertical-align:top}}.infobox td{{padding:3px 0}}
+.toc{{display:inline-block;border:1px solid #0002;border-radius:8px;background:var(--bg);padding:10px 18px 10px 0;margin:0 0 20px}}.toc h2{{font-size:15px;margin:0 0 6px 18px}}
+.refs li{{font-size:14px;margin-bottom:6px}}.wiki h2{{border-bottom:1px solid #0002;padding-bottom:4px;margin-top:28px}}
+.notice{{border-left:4px solid var(--a2);background:var(--panel);padding:12px 16px;margin-bottom:20px}}
+.services{{list-style:none;padding:0}}.services li{{background:var(--panel);border-radius:8px;padding:12px 16px;margin-bottom:12px}}.services p{{margin:4px 0 0;color:#7a7d85;font-size:14px}}
+@media(max-width:640px){{.infobox{{float:none;width:auto;margin:0 0 20px}}}}
 """
 
 

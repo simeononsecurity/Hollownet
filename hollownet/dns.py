@@ -33,10 +33,15 @@ class Resolver:
             self.pools = [ipaddress.ip_network(p) for p in data.get("pools", [])]
             self.pinned = {k.lower(): ipaddress.ip_address(v) for k, v in data.get("hosts", {}).items()}
 
+    # Windows NCSI checks this exact answer; a different one triggers the probe to fail.
+    CONNECTIVITY_PINS = {"dns.msftncsi.com": ipaddress.ip_address("131.107.255.255")}
+
     def address(self, name: str):
         name = name.strip(".").lower()
         if name in self.pinned:
             return self.pinned[name]
+        if name in self.CONNECTIVITY_PINS:
+            return self.CONNECTIVITY_PINS[name]
         if not self.pools:
             return self.answer
         site = site_of(name)

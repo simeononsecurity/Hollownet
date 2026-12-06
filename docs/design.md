@@ -54,6 +54,7 @@ flowchart LR
 | Lists | `hollownet/lists.py` | Fetch, merge, and compare public domain rankings |
 | Custom overlay | `hollownet/custom.py` | Operator files served verbatim at chosen URLs, highest priority |
 | Random hosts | `hollownet/server.py` (`RandomHosts`) | Configured hosts that serve a fresh random page per request |
+| Connectivity | `hollownet/connectivity.py` | OS and browser connectivity-check responses |
 | Router | `hollownet/router.py` | FRR topology and BGP config from an address plan |
 | Audit | `hollownet/audit.py` | Crawls over HTTPS with the root as the only trust anchor. Follows redirects. Fails on dead ends, bad assets, and certificate errors |
 

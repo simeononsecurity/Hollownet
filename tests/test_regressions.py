@@ -374,6 +374,28 @@ class SecurityReviewRegressions(unittest.TestCase):
         finally:
             app.stop()
 
+    def test_connectivity_probes_answered_on_plain_http_without_redirect(self):
+        from hollownet.server import App
+        app = App(self.root / "pki", bind="127.0.0.1", http_port=0, https_port=0, access_log=None)
+        app.start()
+        try:
+            import http.client
+            def plain(host, path):
+                c = http.client.HTTPConnection("127.0.0.1", app.http_port, timeout=5)
+                c.request("GET", path, headers={"Host": host})
+                r = c.getresponse()
+                b = r.read()
+                c.close()
+                return r.status, b
+            # These must NOT be redirected to HTTPS, or the OS marks the network offline.
+            self.assertEqual(plain("www.msftconnecttest.com", "/connecttest.txt"), (200, b"Microsoft Connect Test"))
+            self.assertEqual(plain("connectivitycheck.gstatic.com", "/generate_204")[0], 204)
+            self.assertEqual(plain("detectportal.firefox.com", "/success.txt"), (200, b"success\n"))
+            # an ordinary host still redirects to https
+            self.assertEqual(plain("cnn.com", "/story")[0], 301)
+        finally:
+            app.stop()
+
     def test_connection_slots_are_bounded(self):
         from hollownet import server
         self.assertLessEqual(server.MAX_CONNECTIONS, 1024)

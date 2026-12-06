@@ -1,0 +1,17 @@
+# Lab clients report a normal internet connection automatically
+python3 -m hollownet pki init --state state --discard-root-key
+python3 -m hollownet serve --state state --min-latency-ms 20 --max-latency-ms 150 --quiet &
+@sleep 2
+# H routes the request to the local service while keeping the real Host header
+@H="--connect-to ::127.0.0.1:"
+# Windows NCSI: the text probe and the special DNS answer it expects
+curl -s $H http://www.msftconnecttest.com/connecttest.txt; echo
+python3 -c "from hollownet.dns import query; print('dns.msftncsi.com ->', query('127.0.0.1',53,'dns.msftncsi.com'))"
+# Chrome / Android: generate_204 returns 204 No Content
+curl -s $H -o /dev/null -w 'gstatic generate_204 -> HTTP %{http_code}\n' http://connectivitycheck.gstatic.com/generate_204
+# Firefox and Apple captive-portal checks
+curl -s $H http://detectportal.firefox.com/success.txt
+curl -s $H http://captive.apple.com/hotspot-detect.html; echo
+# Per-site latency: each host has its own stable delay on the wire
+curl -s $H -o /dev/null -w 'cnn.com    %{time_total}s\n' --cacert state/pki/root/root.crt https://cnn.com/
+curl -s $H -o /dev/null -w 'amazon.com %{time_total}s\n' --cacert state/pki/root/root.crt https://amazon.com/

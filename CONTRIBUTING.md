@@ -37,7 +37,7 @@ CI runs the same commands. Coverage must stay at or above 80 percent.
 
 ## Recording the demos
 
-All four GIFs in the README come from real runs.
+The README GIFs come from real runs.
 
 ```sh
 # Quick start (terminal): runs the commands and renders their real output
@@ -45,6 +45,9 @@ python3 tools/record_terminal.py docs/media/quickstart.demo docs/media/quickstar
 
 # Features (terminal): custom page, random host, per-site certificate; no browser needed
 python3 tools/record_terminal.py docs/media/features.demo docs/media/features.gif
+
+# Connectivity (terminal): OS/browser probes and per-site latency
+python3 tools/record_terminal.py docs/media/connectivity.demo docs/media/connectivity.gif
 
 # Routing (terminal): router generation plus a live two-AS eBGP session; needs Docker and the FRR image
 python3 tools/record_terminal.py docs/media/routing.demo docs/media/routing.gif

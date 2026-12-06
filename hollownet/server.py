@@ -1,6 +1,7 @@
 """HTTP and HTTPS front. One certificate per site, chosen by TLS server name."""
 from __future__ import annotations
 
+import hashlib as _hashlib
 import json
 import socket
 import ssl
@@ -14,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .catalog import Catalog
+from .connectivity import check as connectivity_check
 from .custom import CustomStore
 from .packs import PackStore, key_of, stub_for
 from .pki import Issuer, valid_host
@@ -187,6 +189,15 @@ class Handler(BaseHTTPRequestHandler):
             left -= len(chunk)
         self._send(303, b"", "text/html; charset=utf-8", {"Location": urlsplit(self.path).path or "/"}, "post")
 
+    def _latency(self, host: str) -> None:
+        app = self.server.app
+        if app.max_latency_ms <= 0:
+            return
+        # A stable per-host delay between min and max, so each site has its own feel on the wire.
+        digest = int.from_bytes(_hashlib.sha256(host.encode()).digest()[:4], "big")
+        span = max(app.max_latency_ms - app.min_latency_ms, 0)
+        time.sleep((app.min_latency_ms + (digest % (span + 1))) / 1000.0)
+
     def do_GET(self):
         app = self.server.app
         host = self._host()
@@ -206,6 +217,10 @@ class Handler(BaseHTTPRequestHandler):
             starts += [{"url": f"https://{n}{app.renderer.port}/", "title": n, "category": "random", "real": False}
                        for n in sorted(app.random_hosts.names) if not n.startswith(".")]
             return self._send(200, json.dumps(starts).encode(), "application/json", kind="catalog")
+        probe = connectivity_check(host, path)
+        if probe:
+            # OS and browser connectivity checks, mostly plain HTTP: answer before any redirect.
+            return self._send(probe[0], probe[2], probe[1], {"Cache-Control": "no-store"}, "connectivity")
         if not self.server.tls and not self.server.trusted and app.redirect_http:
             port = "" if app.public_https_port == 443 else f":{app.public_https_port}"
             return self._send(301, b"", "text/html", {"Location": f"https://{host}{port}{self.path}"}, "redirect")
@@ -224,6 +239,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, svg(app.catalog.seed, name, *size).encode(), "image/svg+xml", cache, "img")
         if path == "/robots.txt":
             return self._send(200, b"User-agent: *\nAllow: /\n", "text/plain", kind="robots")
+        self._latency(host)
         # Operator overlay first: exact bytes the operator placed, served as given.
         custom = app.custom.find(host, self.path)
         if custom:
@@ -323,7 +339,8 @@ class App:
                  http_port: int = 80, https_port: int = 443, redirect_http: bool = True,
                  public_https_port: int | None = None, access_log=sys.stdout,
                  packs_dir: Path | None = None, proxy_port: int | None = None,
-                 custom_dir: Path | None = None, random_hosts: list[str] | None = None):
+                 custom_dir: Path | None = None, random_hosts: list[str] | None = None,
+                 min_latency_ms: int = 0, max_latency_ms: int = 0):
         pki_dir = Path(pki_dir)
         self.catalog = Catalog(seed)
         self.default_host = "localhost"
@@ -331,6 +348,8 @@ class App:
         self.root_pem = (pki_dir / "root" / "root.crt").read_bytes()
         self.redirect_http = redirect_http
         self.access_log = access_log
+        self.min_latency_ms = max(0, min_latency_ms)
+        self.max_latency_ms = max(self.min_latency_ms, max_latency_ms)
         self.http = _Server((bind, http_port), self, tls=False)
         self.https = _Server((bind, https_port), self, tls=True)
         # Plain listener for a TLS-terminating reverse proxy in front. Serves pages, never redirects.

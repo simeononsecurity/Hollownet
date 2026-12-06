@@ -475,6 +475,24 @@ class RandomHostUnit(unittest.TestCase):
             self.assertGreaterEqual(page.count("<a "), 10)
 
 
+class ConnectivityChecks(unittest.TestCase):
+    def test_known_probes(self):
+        from hollownet.connectivity import check
+        self.assertEqual(check("www.msftconnecttest.com", "/connecttest.txt"), (200, "text/plain", b"Microsoft Connect Test"))
+        self.assertEqual(check("www.msftncsi.com", "/ncsi.txt")[2], b"Microsoft NCSI")
+        self.assertEqual(check("connectivitycheck.gstatic.com", "/generate_204"), (204, "text/plain", b""))
+        self.assertEqual(check("www.google.com", "/generate_204")[0], 204)
+        self.assertEqual(check("detectportal.firefox.com", "/success.txt")[2], b"success\n")
+        self.assertIn(b"Success", check("captive.apple.com", "/hotspot-detect.html")[2])
+        self.assertEqual(check("connectivity-check.ubuntu.com", "/")[0], 204)
+        self.assertIsNone(check("cnn.com", "/"))
+        self.assertIsNone(check("www.google.com", "/search"))  # only the probe path
+
+    def test_ncsi_dns_pin(self):
+        from hollownet.dns import Resolver
+        self.assertEqual(str(Resolver("10.9.0.2").address("dns.msftncsi.com")), "131.107.255.255")
+
+
 class RouterTopology(unittest.TestCase):
     def setUp(self):
         from hollownet import router

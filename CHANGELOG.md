@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+- Connectivity checks: Windows NCSI, Chrome/Android `generate_204`, Firefox `detectportal`, Apple `captive.apple.com`, and Ubuntu probes answer like the real endpoints (plus the NCSI DNS pin), so lab clients report a normal connection and show no captive-portal popup.
+- Per-site latency: `--min-latency-ms` and `--max-latency-ms` give each host a stable delay, so flows differ on the wire.
+
+
 ## 0.5.0
 
 - Random-page hosts: `--random-host NAME` (repeatable, subtree match with a leading dot, or a live-editable `random-hosts.txt`) serves a fresh random page on every request, for bots that must never see the same page twice.

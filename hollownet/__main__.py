@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import __version__, pki
 from .catalog import Catalog
+from .latency import PROFILES as LATENCY_PROFILES
 
 
 def _serve(args) -> int:
@@ -20,6 +21,10 @@ def _serve(args) -> int:
     if not (pki_dir / "issuing" / "issuing.key").exists():
         print(f"No PKI under {pki_dir}. Run: python -m hollownet pki init --state {args.state}", file=sys.stderr)
         return 2
+    # A named profile sets the band; explicit --min/--max-latency-ms win over it.
+    min_latency, max_latency = args.min_latency_ms, args.max_latency_ms
+    if args.latency_profile and max_latency <= 0 and min_latency <= 0:
+        min_latency, max_latency = LATENCY_PROFILES[args.latency_profile]
     if (pki_dir / "root" / "root.key").exists():
         print("Warning: the root CA key is on this host. Move it to offline storage, or create the "
               "authority with --discard-root-key.", file=sys.stderr)
@@ -29,7 +34,8 @@ def _serve(args) -> int:
               access_log=None if args.quiet else sys.stdout,
               packs_dir=Path(args.packs), proxy_port=args.proxy_port,
               custom_dir=Path(args.custom), random_hosts=args.random_host,
-              min_latency_ms=args.min_latency_ms, max_latency_ms=args.max_latency_ms)
+              min_latency_ms=min_latency, max_latency_ms=max_latency,
+              latency_jitter_ms=args.latency_jitter_ms, latency_vary=args.latency_vary)
     app.start()
     dns = None
     if args.dns_port >= 0:
@@ -161,6 +167,13 @@ def main(argv=None) -> int:
     serve.add_argument("--min-latency-ms", type=int, default=0, help="minimum per-response delay (wire realism)")
     serve.add_argument("--max-latency-ms", type=int, default=0,
                        help="maximum per-response delay; each host gets a stable delay in [min, max]")
+    serve.add_argument("--latency-profile", choices=sorted(LATENCY_PROFILES),
+                       help="set min and max from a named link profile (lan, broadband, dsl, mobile, "
+                            "dialup, satellite); overridden by explicit --min/--max-latency-ms")
+    serve.add_argument("--latency-jitter-ms", type=int, default=0,
+                       help="random +/- jitter added to each response, so repeated requests vary")
+    serve.add_argument("--latency-vary", action="store_true",
+                       help="give each site its own link profile, for a mix of fast and slow sites")
     serve.add_argument("--seed", default="hollownet", help="changes every generated page")
     serve.add_argument("--bind", default="0.0.0.0")
     serve.add_argument("--http-port", type=int, default=80)

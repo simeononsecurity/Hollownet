@@ -1,7 +1,6 @@
 """HTTP and HTTPS front. One certificate per site, chosen by TLS server name."""
 from __future__ import annotations
 
-import hashlib as _hashlib
 import json
 import socket
 import ssl
@@ -17,6 +16,7 @@ from . import __version__
 from .catalog import Catalog
 from .connectivity import check as connectivity_check
 from .custom import CustomStore
+from .latency import delay_ms as _delay_ms
 from .packs import PackStore, key_of, stub_for
 from .pki import Issuer, valid_host
 from .render import JS, Renderer, css, svg
@@ -191,12 +191,14 @@ class Handler(BaseHTTPRequestHandler):
 
     def _latency(self, host: str) -> None:
         app = self.server.app
-        if app.max_latency_ms <= 0:
+        if app.max_latency_ms <= 0 and not app.latency_vary:
             return
-        # A stable per-host delay between min and max, so each site has its own feel on the wire.
-        digest = int.from_bytes(_hashlib.sha256(host.encode()).digest()[:4], "big")
-        span = max(app.max_latency_ms - app.min_latency_ms, 0)
-        time.sleep((app.min_latency_ms + (digest % (span + 1))) / 1000.0)
+        # A stable per-host delay, optionally drawn from a per-site profile and
+        # nudged by jitter, so each site has its own feel on the wire.
+        ms = _delay_ms(host, app.min_latency_ms, app.max_latency_ms,
+                       app.latency_jitter_ms, app.latency_vary)
+        if ms > 0:
+            time.sleep(ms / 1000.0)
 
     def do_GET(self):
         app = self.server.app
@@ -340,7 +342,8 @@ class App:
                  public_https_port: int | None = None, access_log=sys.stdout,
                  packs_dir: Path | None = None, proxy_port: int | None = None,
                  custom_dir: Path | None = None, random_hosts: list[str] | None = None,
-                 min_latency_ms: int = 0, max_latency_ms: int = 0):
+                 min_latency_ms: int = 0, max_latency_ms: int = 0,
+                 latency_jitter_ms: int = 0, latency_vary: bool = False):
         pki_dir = Path(pki_dir)
         self.catalog = Catalog(seed)
         self.default_host = "localhost"
@@ -350,6 +353,8 @@ class App:
         self.access_log = access_log
         self.min_latency_ms = max(0, min_latency_ms)
         self.max_latency_ms = max(self.min_latency_ms, max_latency_ms)
+        self.latency_jitter_ms = max(0, latency_jitter_ms)
+        self.latency_vary = latency_vary
         self.http = _Server((bind, http_port), self, tls=False)
         self.https = _Server((bind, https_port), self, tls=True)
         # Plain listener for a TLS-terminating reverse proxy in front. Serves pages, never redirects.

@@ -50,6 +50,47 @@
     --packs /var/lib/hollownet/packs --out /var/lib/hollownet/address-plan.json
   become_user: hollownet
   changed_when: false
+  when: use_address_plan | default(false)
+
+- name: Find the transit interface (the one holding the service address)
+  shell: "ip -o -4 addr show | awk '$4 ~ /^{{ service_ip }}\\// {print $2; exit}'"
+  register: transit_iface
+  changed_when: false
+
+- name: Persist the return route to the client network via the edge router
+  copy:
+    dest: /etc/netplan/60-hollownet-route.yaml
+    mode: "0600"
+    content: |
+      network:
+        version: 2
+        ethernets:
+          {{ transit_iface.stdout }}:
+            routes:
+              - to: {{ client_network }}
+                via: {{ edge_transit_ip }}
+  notify: apply netplan
+
+# Hollownet's DNS binds port 53, which systemd-resolved's stub listener holds.
+# Free it before the service starts, so this runs now rather than as a handler.
+- name: Ensure the systemd-resolved drop-in directory exists
+  file:
+    path: /etc/systemd/resolved.conf.d
+    state: directory
+
+- name: Free port 53 by disabling the systemd-resolved stub listener
+  copy:
+    dest: /etc/systemd/resolved.conf.d/hollownet.conf
+    content: |
+      [Resolve]
+      DNSStubListener=no
+  register: resolved_stub
+
+- name: Restart systemd-resolved to release port 53
+  systemd:
+    name: systemd-resolved
+    state: restarted
+  when: resolved_stub.changed
 
 - name: Install the service unit
   template:

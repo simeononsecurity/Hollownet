@@ -20,6 +20,13 @@ variable "transit_bridge" {
   type    = string
   default = "vmbr12"
 }
+# Existing bridge on a network the Ansible controller can reach. Each guest gets
+# a NIC here for provisioning only; the simulated topology stays on the isolated
+# client and transit bridges. Set to "" to omit (fully isolated, no SSH reach).
+variable "mgmt_bridge" {
+  type    = string
+  default = "vmbr1"
+}
 variable "debian_template_id" {
   type = number
 }

@@ -39,9 +39,15 @@
   when: frr_config_dir is defined
   notify: restart frr
 
-- name: Route clients to the service when no routed topology is used
-  command: ip route replace {{ service_networks | default(['0.0.0.0/0']) | join(' ') }} via {{ service_ip }}
-  when: frr_config_dir is not defined
+# Without the BGP topology, clients resolve every name to the service and reach
+# it through this router, which forwards to the directly connected service. No
+# route to the service is needed. In address-plan mode, route only the plan's
+# ranges to the service, never a default route (that would break this router's
+# own uplink).
+- name: Route the simulated address ranges to the service (address-plan mode only)
+  command: ip route replace {{ item }} via {{ service_ip }}
+  loop: "{{ service_networks | default([]) }}"
+  when: frr_config_dir is not defined and service_networks | default([]) | length > 0
   changed_when: false
 
 - name: Start DHCP

@@ -1,0 +1,7 @@
+service_ip: "10.9.0.2"
+client_network: "10.9.0.0/24"
+# Path to the Hollownet source tree, copied to the service host.
+hollownet_src: "../.."
+# real: crawled hosts keep their public addresses (isolated networks only).
+# reserved: benchmark ranges, safe anywhere.
+address_plan_mode: "real"

@@ -12,6 +12,8 @@
 | Real sites load from the real internet | The lab has a path to the internet | Fix isolation first. Hollownet must be the only resolver the clients can reach |
 | A mirrored page has gaps where images belong | The crawler never loaded those images: below the scroll cap, in a hidden carousel slide, or over the size cap | Crawl again with a higher `--max-scroll-px` or `--max-asset-mb` and `--refresh` |
 | A mirrored video does not play | Media was off, the file was over the cap, or the site streams in segments | Crawl with `--media`. Segment streams are not saved |
+| A custom page returns nothing | The file is at the overlay root, the route points outside the custom folder, or the host name is invalid | Put files under `custom/<host>/`. `file` in routes.json must stay inside the custom folder |
+| A BGP session never reaches Established | The router configs were not regenerated after the plan changed, or a container lacks NET_ADMIN | Rerun `hollownet router`, and give the FRR containers the capabilities in `lab/router/compose.yaml` |
 | A site has no pack after a crawl | The site served a block page, refused the connection, or failed the size check | The log line for the site has an `error` field. The site still gets a generated page |
 | The crawl stops early | A cap was reached | The log line has `stopped`: `max_pages`, `site_storage`, `total_storage`, or `time`. Raise that cap |
 | `crawl` skips every site | Each already has a pack | Add `--refresh` |
@@ -27,6 +29,8 @@ Each request is one JSON line. Useful fields: `host`, `target`, `status`, and `k
 - `mirror-page`, `mirror-asset`: served from a pack.
 - `mirror-remap`: an unmirrored URL of a mirrored site, redirected to a mirrored page.
 - `stub`: a subresource nobody captured, answered with an empty file.
+- `custom`: an operator file from the overlay.
+- `random`: a fresh random page for a configured bot host.
 - `home`, `section`, `item`, `search`: generated pages.
 
 Many `stub` lines for one site mean the crawl missed assets. Crawl that site again with `--refresh`.

@@ -7,19 +7,23 @@ import ssl
 import sys
 import threading
 import time
+from collections import OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from . import __version__
 from .catalog import Catalog
+from .custom import CustomStore
 from .packs import PackStore, key_of, stub_for
-from .pki import Issuer
+from .pki import Issuer, valid_host
 from .render import JS, Renderer, css, svg
 
 HANDSHAKE_TIMEOUT = 10
 IDLE_TIMEOUT = 30
 MAX_BODY = 1 << 20
+MAX_CONTEXTS = 2048      # TLS contexts kept in memory
+MAX_CONNECTIONS = 512    # per listener; further clients are dropped at accept
 
 
 class LeafStore:
@@ -28,16 +32,21 @@ class LeafStore:
     def __init__(self, issuer: Issuer, default_host: str = "localhost"):
         self.issuer = issuer
         self.default_host = default_host
-        self._contexts: dict[str, tuple[float, ssl.SSLContext]] = {}
+        self._contexts: OrderedDict[str, tuple[float, ssl.SSLContext]] = OrderedDict()
         self._lock = threading.Lock()
 
     def context(self, host: str | None) -> ssl.SSLContext:
         host = (host or self.default_host).lower()
-        chain, key = self.issuer.ensure(host)
+        try:
+            chain, key = self.issuer.ensure(host)
+        except ValueError:
+            # Not a host name, or a limit was reached: answer with the default certificate.
+            chain, key = self.issuer.ensure(self.default_host)
         stamp = chain.stat().st_mtime
         with self._lock:
             cached = self._contexts.get(str(chain))
             if cached and cached[0] == stamp:
+                self._contexts.move_to_end(str(chain))
                 return cached[1]
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -45,6 +54,8 @@ class LeafStore:
             ctx.set_alpn_protocols(["http/1.1"])
             ctx.sni_callback = self._on_sni
             self._contexts[str(chain)] = (stamp, ctx)
+            while len(self._contexts) > MAX_CONTEXTS:
+                self._contexts.popitem(last=False)
             return ctx
 
     def _on_sni(self, sock: ssl.SSLSocket, name: str | None, _ctx) -> None:
@@ -52,6 +63,68 @@ class LeafStore:
             sock.context = self.context(name)
         except Exception as error:  # a bad name must not kill the listener
             print(json.dumps({"event": "sni_error", "name": name, "error": str(error)}), file=sys.stderr)
+
+
+class RandomHosts:
+    """The set of host names that serve a fresh random page each request.
+
+    Names come from the command line and from a text file (one name per line,
+    blank lines and lines starting with # ignored). A leading dot matches a
+    whole subtree, so ".bots.lab" matches a.bots.lab and b.bots.lab. The file is
+    reread at most every few seconds, so a bot operator edits it without a restart.
+    """
+
+    def __init__(self, names: list[str] | None, path: Path | None):
+        self.path = Path(path) if path else None
+        self._cli = {n.strip().lower() for n in (names or []) if n.strip()}
+        self._file: set[str] = set()
+        self._checked = 0.0
+        self._stamp = None
+        self._reload(force=True)
+
+    def _reload(self, force: bool = False) -> None:
+        if not self.path:
+            return
+        now = time.monotonic()
+        if not force and now - self._checked < 5:
+            return
+        self._checked = now
+        try:
+            stamp = self.path.stat().st_mtime_ns
+        except OSError:
+            self._file = set()
+            self._stamp = None
+            return
+        if stamp == self._stamp:
+            return
+        self._stamp = stamp
+        self._file = {line.strip().lower() for line in self.path.read_text().splitlines()
+                      if line.strip() and not line.strip().startswith("#")}
+
+    def match(self, host: str) -> bool:
+        host = host.split(":")[0].lower()
+        self._reload()
+        for name in self._cli | self._file:
+            if name.startswith("."):
+                if host == name[1:] or host.endswith(name):
+                    return True
+            elif host == name:
+                return True
+        return False
+
+    @property
+    def names(self) -> set[str]:
+        self._reload()
+        return self._cli | self._file
+
+
+def _small_int(text: str, default: int) -> int:
+    return int(text) if text.isdigit() and len(text) <= 5 else default
+
+
+# Mirrored content comes from the open web. It must never run script in a lab browser.
+MIRROR_HEADERS = {"Content-Security-Policy": "script-src 'none'; object-src 'none'; base-uri 'none'",
+                  "X-Content-Type-Options": "nosniff"}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -99,10 +172,19 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self):
-        # Forms accept nothing and store nothing. Drain the body, then show a page.
-        length = min(int(self.headers.get("Content-Length") or 0), MAX_BODY)
-        if length:
-            self.rfile.read(length)
+        # Forms accept nothing and store nothing. Drain a bounded body, then show a page.
+        raw = self.headers.get("Content-Length") or "0"
+        if not raw.isdigit() or len(raw) > 12:
+            self.close_connection = True
+            return self._send(400, b"", "text/plain", kind="bad-request")
+        left = min(int(raw), MAX_BODY)
+        if int(raw) > MAX_BODY:
+            self.close_connection = True  # the rest is never read
+        while left > 0:
+            chunk = self.rfile.read(min(left, 65536))
+            if not chunk:
+                break
+            left -= len(chunk)
         self._send(303, b"", "text/html; charset=utf-8", {"Location": urlsplit(self.path).path or "/"}, "post")
 
     def do_GET(self):
@@ -113,10 +195,16 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/_hn/root.crt":
             return self._send(200, app.root_pem, "application/x-x509-ca-cert",
                               {"Content-Disposition": 'attachment; filename="hollownet-root.crt"'}, "root")
+        if path == "/_hn/ask":
+            # A TLS proxy in front asks here before it issues a certificate for a name.
+            name = parse_qs(parts.query).get("domain", [""])[0]
+            return self._send(200 if valid_host(name) else 403, b"", "text/plain", kind="ask")
         if path == "/_hn/health":
             return self._send(200, json.dumps({"ok": True, "version": __version__}).encode(), "application/json", kind="health")
         if path == "/_hn/catalog.json":
-            starts = app.catalog.export(app.renderer.port) + app.packs.start_urls()
+            starts = app.catalog.export(app.renderer.port) + app.packs.start_urls() + app.custom.start_urls()
+            starts += [{"url": f"https://{n}{app.renderer.port}/", "title": n, "category": "random", "real": False}
+                       for n in sorted(app.random_hosts.names) if not n.startswith(".")]
             return self._send(200, json.dumps(starts).encode(), "application/json", kind="catalog")
         if not self.server.tls and not self.server.trusted and app.redirect_http:
             port = "" if app.public_https_port == 443 else f":{app.public_https_port}"
@@ -124,20 +212,24 @@ class Handler(BaseHTTPRequestHandler):
         cache = {"Cache-Control": "public, max-age=3600"}
         if path == "/_hn/site.css":
             query = parse_qs(parts.query)
-            hue = int(query.get("h", ["200"])[0]) % 360 if query.get("h", ["200"])[0].isdigit() else 200
+            hue = _small_int(query.get("h", ["200"])[0], 200) % 360
             category = query.get("c", ["news"])[0]
             return self._send(200, css(hue, category).encode(), "text/css; charset=utf-8", cache, "css")
         if path == "/_hn/site.js":
             return self._send(200, JS.encode(), "application/javascript", cache, "js")
         if path.startswith("/_hn/img/") or (path == "/favicon.ico" and not app.packs.find(host, self.path)):
             query = parse_qs(parts.query)
-            size = [int(query.get(k, [d])[0]) if query.get(k, [d])[0].isdigit() else int(d)
-                    for k, d in (("w", "64"), ("h", "64"))]
+            size = [_small_int(query.get(k, ["64"])[0], 64) for k in ("w", "h")]
             name = host if path == "/favicon.ico" else path
             return self._send(200, svg(app.catalog.seed, name, *size).encode(), "image/svg+xml", cache, "img")
         if path == "/robots.txt":
             return self._send(200, b"User-agent: *\nAllow: /\n", "text/plain", kind="robots")
-        # Mirrored content first: exact URL, then a redirect the real site issued.
+        # Operator overlay first: exact bytes the operator placed, served as given.
+        custom = app.custom.find(host, self.path)
+        if custom:
+            body, ctype, status, extra = custom
+            return self._send(status, body, ctype, {**MIRROR_HEADERS, **extra}, "custom")
+        # Mirrored content next: exact URL, then a redirect the real site issued.
         hit = app.packs.find(host, self.path)
         if hit:
             pack, entry = hit
@@ -148,13 +240,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self._send(416, b"", entry["type"], {"Accept-Ranges": "bytes"}, "mirror-asset")
                 body, first, last, size = part
                 return self._send(206, body, entry["type"],
-                                  {**cache, "Accept-Ranges": "bytes", "Content-Range": f"bytes {first}-{last}/{size}"},
-                                  "mirror-asset")
+                                  {**cache, **MIRROR_HEADERS, "Accept-Ranges": "bytes",
+                                   "Content-Range": f"bytes {first}-{last}/{size}"}, "mirror-asset")
             body = pack.blob(entry)
             if entry.get("page"):
                 body = app.packs.finish_html(pack, key_of(f"//{host}{self.path}"), body,
                                              app.renderer.cross_links(pack.site, self.path))
-            return self._send(200, body, entry["type"], None if entry.get("page") else {**cache, "Accept-Ranges": "bytes"},
+            return self._send(200, body, entry["type"],
+                              dict(MIRROR_HEADERS) if entry.get("page") else {**cache, **MIRROR_HEADERS, "Accept-Ranges": "bytes"},
                               "mirror-page" if entry.get("page") else "mirror-asset")
         location = app.packs.redirect(host, self.path)
         if location:
@@ -165,6 +258,10 @@ class Handler(BaseHTTPRequestHandler):
         pack = app.packs.site_for(host)
         if pack:  # unmirrored URL of a mirrored site: land on a mirrored page
             return self._send(302, b"", "text/html", {"Location": app.packs.page_url(pack, self.path)}, "mirror-remap")
+        if app.random_hosts.match(host):
+            # A configured bot host: a brand-new random page every request, never cached.
+            body = app.renderer.random_page(host, self.path).encode()
+            return self._send(200, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"}, "random")
         page, kind = app.renderer.page(host, self.path)
         self._send(200, page.encode(), "text/html; charset=utf-8", kind=kind)
 
@@ -176,9 +273,22 @@ class _Server(ThreadingHTTPServer):
 
     def __init__(self, address, app, tls: bool, trusted: bool = False):
         self.app, self.tls, self.trusted = app, tls, trusted
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
         if ":" in address[0]:
             self.address_family = socket.AF_INET6
         super().__init__(address, Handler)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)  # too many open connections
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
     def get_request(self):
         sock, addr = self.socket.accept()
@@ -212,7 +322,8 @@ class App:
     def __init__(self, pki_dir: Path, seed: str = "hollownet", bind: str = "0.0.0.0",
                  http_port: int = 80, https_port: int = 443, redirect_http: bool = True,
                  public_https_port: int | None = None, access_log=sys.stdout,
-                 packs_dir: Path | None = None, proxy_port: int | None = None):
+                 packs_dir: Path | None = None, proxy_port: int | None = None,
+                 custom_dir: Path | None = None, random_hosts: list[str] | None = None):
         pki_dir = Path(pki_dir)
         self.catalog = Catalog(seed)
         self.default_host = "localhost"
@@ -228,6 +339,10 @@ class App:
         self.https_port = self.https.server_address[1]
         self.public_https_port = public_https_port or self.https_port
         self.packs = PackStore(packs_dir, seed, self.public_https_port)
+        self.custom = CustomStore(custom_dir)
+        # Hosts that serve a fresh random page on every request. Editable without a restart
+        # via <custom>/random-hosts.txt, plus any names passed on the command line.
+        self.random_hosts = RandomHosts(random_hosts, (custom_dir / "random-hosts.txt") if custom_dir else None)
         self.renderer = Renderer(self.catalog, self.public_https_port, self.packs)
         self._threads: list[threading.Thread] = []
 

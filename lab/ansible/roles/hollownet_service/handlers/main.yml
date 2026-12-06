@@ -1,0 +1,5 @@
+- name: restart hollownet
+  systemd:
+    name: hollownet
+    state: restarted
+    daemon_reload: true

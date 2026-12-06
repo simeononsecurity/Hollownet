@@ -1,0 +1,65 @@
+- name: Install Python and venv
+  apt:
+    name: [python3, python3-venv, python3-pip, rsync]
+    update_cache: true
+
+- name: Create the service user
+  user:
+    name: hollownet
+    system: true
+    home: /var/lib/hollownet
+    create_home: true
+
+- name: Create the source directory
+  file: { path: /opt/hollownet/src, state: directory }
+
+- name: Copy the Hollownet source (hollownet package, pyproject, requirements)
+  copy:
+    src: "{{ hollownet_src }}/{{ item }}"
+    dest: /opt/hollownet/src/
+  loop: [hollownet, pyproject.toml, requirements.txt, README.md, LICENSE]
+
+- name: Create the virtualenv and install Hollownet
+  pip:
+    name: /opt/hollownet/src
+    virtualenv: /opt/hollownet/venv
+    virtualenv_command: python3 -m venv
+
+- name: Initialize the certificate authority without the root key
+  command: /opt/hollownet/venv/bin/hollownet pki init --state /var/lib/hollownet --discard-root-key
+  args:
+    creates: /var/lib/hollownet/pki/issuing/issuing.key
+  become_user: hollownet
+
+- name: Create packs and custom folders
+  file:
+    path: "/var/lib/hollownet/{{ item }}"
+    state: directory
+    owner: hollownet
+  loop: [packs, custom]
+
+- name: Copy packs if present on the controller
+  copy:
+    src: "{{ hollownet_src }}/packs/"
+    dest: /var/lib/hollownet/packs/
+  when: hollownet_copy_packs | default(false)
+
+- name: Write an address plan
+  command: >
+    /opt/hollownet/venv/bin/hollownet plan --mode {{ address_plan_mode }}
+    --packs /var/lib/hollownet/packs --out /var/lib/hollownet/address-plan.json
+  become_user: hollownet
+  changed_when: false
+
+- name: Install the service unit
+  template:
+    src: hollownet.service.j2
+    dest: /etc/systemd/system/hollownet.service
+  notify: restart hollownet
+
+- name: Enable and start the service
+  systemd:
+    name: hollownet
+    enabled: true
+    state: started
+    daemon_reload: true

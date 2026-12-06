@@ -40,8 +40,8 @@ def main() -> int:
         if not path.is_file():
             continue
         rel = path.relative_to(ROOT)
-        if rel.parts[0] in ("state", "packs"):
-            problems.append(f"{rel}: deployment state or mirrored content is tracked")
+        if rel.parts[0] in ("state", "packs", "custom") and rel.name != "README.md":
+            problems.append(f"{rel}: deployment state, mirrored, or custom content is tracked")
             continue
         try:
             text = path.read_text()

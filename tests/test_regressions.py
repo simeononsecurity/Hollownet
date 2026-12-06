@@ -195,6 +195,191 @@ class ServiceRegressions(unittest.TestCase):
         self.assertNotIn("Python", response.getheader("Server"))
 
 
+class SecurityReviewRegressions(unittest.TestCase):
+    """Findings of the independent pre-release security review. Each stays fixed."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.root = Path(cls.tmp.name)
+        pki.init(cls.root / "pki")
+        make_pack(cls.root / "packs", "mirrored.test", {"www.mirrored.test/": RICH},
+                  {"www.mirrored.test/a.css": (b"body{}", "text/css")})
+        cls.app = App(cls.root / "pki", bind="127.0.0.1", http_port=0, https_port=0, access_log=None,
+                      packs_dir=cls.root / "packs")
+        cls.app.start()
+        cls.ctx = ssl.create_default_context(cafile=str(cls.root / "pki" / "root" / "root.crt"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.app.stop()
+        cls.tmp.cleanup()
+
+    def raw(self, request: bytes) -> bytes:
+        with socket.create_connection(("127.0.0.1", self.app.http_port), 5) as sock:
+            sock.sendall(request)
+            sock.settimeout(5)
+            data = b""
+            try:
+                while chunk := sock.recv(65536):
+                    data += chunk
+            except TimeoutError:
+                pass
+            return data
+
+    def https(self, host, target):
+        sock = self.ctx.wrap_socket(socket.create_connection(("127.0.0.1", self.app.https_port)), server_hostname=host)
+        conn = http.client.HTTPConnection("127.0.0.1", self.app.https_port)
+        conn.sock = sock
+        conn.request("GET", target, headers={"Host": host})
+        response = conn.getresponse()
+        body = response.read()
+        conn.close()
+        return response, body
+
+    def test_server_name_never_becomes_a_path(self):
+        # A TLS server name of /tmp/evil once created that folder and wrote a key into it.
+        issuer = pki.Issuer(self.root / "pki")
+        outside = self.root / "outside"
+        for name in (str(outside), "../../escape", "..", "", "a/b", "a\\b", "x" * 300, "bad name", "a..b"):
+            with self.assertRaises(ValueError, msg=name):
+                issuer.ensure(name)
+        self.assertFalse(outside.exists())
+        self.assertFalse((self.root / "escape").exists())
+        default = self.app.leaves.context(None)
+        self.assertIs(self.app.leaves.context(str(outside)), default)
+        self.assertTrue(pki.valid_host("_dmarc.example.com") and pki.valid_host("10.1.2.3") and pki.valid_host("xn--bcher-kva.example"))
+
+    def test_bad_content_length_is_refused_not_buffered(self):
+        # Content-Length: -1 once made the server read until the client hung up.
+        for value in (b"-1", b"abc", b"9" * 40):
+            reply = self.raw(b"POST /x HTTP/1.1\r\nHost: a.test\r\nContent-Length: " + value + b"\r\n\r\n")
+            self.assertTrue(reply.startswith(b"HTTP/1.1 400"), (value, reply[:40]))
+        reply = self.raw(b"POST /x HTTP/1.1\r\nHost: a.test\r\nContent-Length: 3\r\nConnection: close\r\n\r\nabc")
+        self.assertTrue(reply.startswith(b"HTTP/1.1 303"))
+
+    def test_names_per_site_are_capped_with_a_site_wildcard(self):
+        issuer = pki.Issuer(self.root / "pki")
+        for index in range(pki.MAX_SANS + 15):
+            issuer.ensure(f"h{index}.flood.test")
+        names = json.loads((self.root / "pki" / "leaves" / "flood.test" / "sans.json").read_text())
+        self.assertLessEqual(len(names), pki.MAX_SANS)
+        self.assertIn("*.flood.test", names)
+        before = (self.root / "pki" / "leaves" / "flood.test" / "fullchain.pem").read_bytes()
+        issuer.ensure("yet-another.flood.test")
+        self.assertEqual(before, (self.root / "pki" / "leaves" / "flood.test" / "fullchain.pem").read_bytes())
+
+    def test_site_limit_falls_back_to_the_default_certificate(self):
+        issuer = pki.Issuer(self.root / "pki")
+        issuer.ensure("counted.test")
+        issuer._count = pki.MAX_SITES
+        with self.assertRaises(ValueError):
+            issuer.ensure("one-too-many.test")
+        issuer.ensure("counted.test")  # known sites keep working
+
+    def test_hostile_manifest_entries_are_dropped(self):
+        # A blob of ../../etc/passwd was once served, and a type with CR LF became a response header.
+        from hollownet.packs import PackStore
+        folder = self.root / "hostile" / "evil.test"
+        (folder / "blobs").mkdir(parents=True)
+        (self.root / "hostile" / "secret.txt").write_text("secret")
+        good = hashlib.sha256(RICH).hexdigest()
+        (folder / "blobs" / good).write_bytes(RICH)
+        (folder / "manifest.json").write_text(json.dumps({
+            "site": "evil.test", "start": "https://evil.test/",
+            "entries": {"evil.test/": {"blob": good, "type": "text/html", "page": True},
+                        "evil.test/steal": {"blob": "../../secret.txt", "type": "text/plain"},
+                        "evil.test/hdr": {"blob": good, "type": "text/html\r\nSet-Cookie: x=1"},
+                        "evil.test/num": {"blob": 5, "type": "text/plain"}},
+            "redirects": {"evil.test/r1": "https://ok.test/\r\nX-Injected: 1", "evil.test/r2": "javascript:alert(1)",
+                          "evil.test/r3": "https://fine.test/"}}))
+        store = PackStore(self.root / "hostile")
+        self.assertEqual(sorted(store.packs["evil.test"].entries), ["evil.test/"])
+        self.assertEqual(store.packs["evil.test"].redirects, {"evil.test/r3": "https://fine.test/"})
+        self.assertIsNone(store.find("evil.test", "/steal"))
+
+    def test_mirrored_content_cannot_run_script(self):
+        for target in ("/", "/a.css"):
+            response, _ = self.https("www.mirrored.test", target)
+            self.assertIn("script-src 'none'", response.getheader("Content-Security-Policy"))
+            self.assertEqual(response.getheader("X-Content-Type-Options"), "nosniff")
+        response, _ = self.https("generated.test", "/")
+        self.assertIsNone(response.getheader("Content-Security-Policy"))
+
+    def test_crawler_refuses_names_that_are_paths(self):
+        # A domain of ".." once mapped to the packs folder itself, which a failed crawl then deleted.
+        import asyncio
+        packs = self.root / "crawl-out"
+        (packs / "keep.test").mkdir(parents=True)
+        for name in ("..", "", str(self.root / "elsewhere"), "a/b"):
+            result = asyncio.run(scrape.scrape_site(None, name, packs))
+            self.assertEqual(result["pages"], 0)
+            self.assertIn("error", result)
+        self.assertTrue((packs / "keep.test").exists())
+        listing = self.root / "list.csv"
+        listing.write_text("domain\ngood.test\n../../etc\n/abs/path\nalso-good.org\n")
+        self.assertEqual(scrape.domains_from(listing, 10), ["good.test", "also-good.org"])
+
+    def test_ask_endpoint_and_number_limits(self):
+        def plain(target):
+            conn = http.client.HTTPConnection("127.0.0.1", self.app.http_port, timeout=5)
+            conn.request("GET", target, headers={"Host": "a.test"})
+            response = conn.getresponse()
+            response.read()
+            conn.close()
+            return response.status
+
+        self.assertEqual(plain("/_hn/ask?domain=shop.example.com"), 200)
+        self.assertEqual(plain("/_hn/ask?domain=../../etc"), 403)
+        self.assertEqual(plain("/_hn/ask"), 403)
+        response, _ = self.https("a.test", "/_hn/site.css?h=" + "9" * 5000)
+        self.assertEqual(response.status, 200)
+        response, _ = self.https("a.test", "/_hn/img/1.svg?w=" + "9" * 5000)
+        self.assertEqual(response.status, 200)
+
+    def test_root_key_can_stay_off_the_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            info = pki.init(Path(tmp), keep_root_key=False)
+            self.assertFalse((Path(tmp) / "root" / "root.key").exists())
+            self.assertRegex(info["sha256"], r"^([0-9A-F]{2}:){31}[0-9A-F]{2}$")
+            chain, _ = pki.Issuer(Path(tmp)).ensure("still-works.test")
+            self.assertTrue(chain.exists())
+
+    def test_random_host_serves_a_fresh_page_each_request(self):
+        from hollownet.server import App
+        app = App(self.root / "pki", bind="127.0.0.1", http_port=0, https_port=0, access_log=None,
+                  random_hosts=["bot.lab", ".fuzz.lab"])
+        app.start()
+        try:
+            ctx = ssl.create_default_context(cafile=str(self.root / "pki" / "root" / "root.crt"))
+
+            def get(host):
+                sock = ctx.wrap_socket(socket.create_connection(("127.0.0.1", app.https_port)), server_hostname=host)
+                conn = http.client.HTTPConnection("127.0.0.1", app.https_port)
+                conn.sock = sock
+                conn.request("GET", "/", headers={"Host": host})
+                r = conn.getresponse()
+                body, cache = r.read(), r.getheader("Cache-Control")
+                conn.close()
+                return body, cache
+
+            first, cache = get("bot.lab")
+            second, _ = get("bot.lab")
+            self.assertNotEqual(first, second)           # a different page every time
+            self.assertEqual(cache, "no-store")
+            self.assertNotEqual(get("a.fuzz.lab")[0], b"")   # subtree match serves a page
+            stable_a, _ = get("cnn.com")
+            stable_b, _ = get("cnn.com")
+            self.assertEqual(stable_a, stable_b)         # ordinary hosts stay deterministic
+        finally:
+            app.stop()
+
+    def test_connection_slots_are_bounded(self):
+        from hollownet import server
+        self.assertLessEqual(server.MAX_CONNECTIONS, 1024)
+        self.assertLessEqual(server.MAX_CONTEXTS, 4096)
+
+
 if __name__ == "__main__":
     import sys
 

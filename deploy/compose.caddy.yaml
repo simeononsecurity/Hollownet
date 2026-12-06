@@ -24,9 +24,12 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs: [/tmp]
+    pids_limit: 1024
+    mem_limit: 2g
     volumes:
       - hollownet_state:/data/state
       - ../packs:/data/packs:ro
+      - ../custom:/data/custom:ro
   caddy:
     image: caddy:2
     restart: unless-stopped

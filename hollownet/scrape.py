@@ -26,7 +26,7 @@ from pathlib import Path
 from urllib.parse import urldefrag, urljoin, urlsplit
 
 from .packs import key_of
-from .pki import site_of
+from .pki import site_of, valid_host
 
 USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
@@ -165,6 +165,19 @@ def folder_bytes(folder: Path) -> int:
     return sum(f.stat().st_size for f in Path(folder).rglob("*") if f.is_file()) if Path(folder).is_dir() else 0
 
 
+async def _is_public(host: str) -> bool:
+    """True when every address of the host is a public one."""
+    try:
+        return ipaddress.ip_address(host).is_global
+    except ValueError:
+        pass
+    try:
+        infos = await asyncio.wait_for(asyncio.get_running_loop().getaddrinfo(host, None), 5)
+    except Exception:
+        return False
+    return bool(infos) and all(ipaddress.ip_address(info[4][0]).is_global for info in infos)
+
+
 async def _addresses(hosts: set[str]) -> dict:
     """Public IPv4 addresses the real hosts resolve to, for a lifelike address plan."""
     loop = asyncio.get_running_loop()
@@ -184,13 +197,17 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
                       max_site_bytes: int = MAX_PACK, budget: Budget | None = None, site_seconds: int = 1200,
                       delay: float = 0.5, respect_robots: bool = True, insecure: bool = False,
                       port: int = 443, media: bool = False, max_asset_bytes: int = MAX_ASSET,
-                      max_scroll: int = DEFAULT_SCROLL) -> dict:
+                      max_scroll: int = DEFAULT_SCROLL, allow_private: bool = False) -> dict:
     """Crawl one site breadth-first: follow every same-site link down to `depth` clicks.
 
     Stops at the first cap reached: depth, pages, site storage, total storage, or time.
     """
+    if not valid_host(domain):
+        return {"domain": str(domain)[:80], "pages": 0, "error": "not a host name"}
     site = site_of(domain)
-    folder = out_dir / site
+    folder = (out_dir / site).resolve()
+    if folder.parent != out_dir.resolve():
+        return {"domain": domain, "pages": 0, "error": "unsafe pack folder"}
     blobs = folder / "blobs"
     blobs.mkdir(parents=True, exist_ok=True)
     budget = budget or Budget()
@@ -201,6 +218,20 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
                                         ignore_https_errors=insecure)
     responses = []
     context.on("response", lambda r: responses.append(r))
+    if not allow_private:
+        # A hostile page must not reach services on the crawl machine's own network.
+        verdicts: dict[str, bool] = {}
+
+        async def guard(route):
+            host = urlsplit(route.request.url).hostname or ""
+            if host not in verdicts:
+                verdicts[host] = await _is_public(host)
+            if verdicts[host]:
+                await route.continue_()
+            else:
+                await route.abort("blockedbyclient")
+
+        await context.route(re.compile(r"^https?://"), guard)
     page = await context.new_page()
     result = {"domain": domain, "site": site, "pages": 0, "assets": 0, "bytes": 0, "depth": 0,
               "media": 0, "stopped": "done", "error": None}
@@ -235,6 +266,11 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
         except Exception:
             pass
         snap = await page.evaluate(SNAPSHOT_JS, max_scroll)
+        # Scrolling triggers lazy image and media loads. Let them arrive before we read responses.
+        try:
+            await page.wait_for_load_state("networkidle", timeout=6000)
+        except Exception:
+            pass
         wanted_media = list(dict.fromkeys(snap.get("media", [])))
         final = page.url
         store(final, snap["html"].encode(), "text/html; charset=utf-8", is_page=True)
@@ -259,6 +295,9 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
                     continue
                 if key_of(response.url) in entries or total > max_site_bytes or budget.exhausted:
                     continue
+                declared = response.headers.get("content-length", "")
+                if declared.isdigit() and int(declared) > max_asset_bytes:
+                    continue  # never pull an oversized body into memory
                 body = await response.body()
                 if 0 < len(body) <= max_asset_bytes:
                     store(response.url, body, ctype)
@@ -270,10 +309,13 @@ async def scrape_site(browser, domain: str, out_dir: Path, depth: int = 1, max_p
                     continue
                 try:
                     # Streams (HLS, DASH, blob sources) have no single file and are skipped.
-                    reply = await context.request.get(src, timeout=90000, max_redirects=5)
+                    if not allow_private and not await _is_public(urlsplit(src).hostname or ""):
+                        continue
+                    # No redirects: a redirect could point the downloader at a private address.
+                    reply = await context.request.get(src, timeout=90000, max_redirects=0)
                     ctype = reply.headers.get("content-type", "")
                     size = int(reply.headers.get("content-length") or 0)
-                    if reply.status == 200 and ctype.startswith(MEDIA_TYPES) and size <= max_asset_bytes:
+                    if reply.status == 200 and ctype.startswith(MEDIA_TYPES) and 0 < size <= max_asset_bytes:
                         body = await reply.body()
                         if 0 < len(body) <= max_asset_bytes:
                             store(src, body, ctype)
@@ -360,8 +402,8 @@ async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: i
                  max_total_bytes: int = 0, site_seconds: int = 1200, delay: float = 0.5, refresh: bool = False,
                  media: bool = False, max_asset_bytes: int = MAX_ASSET, max_scroll: int = DEFAULT_SCROLL,
                  browser_args: list[str] | None = None, executable: str | None = None,
-                 insecure: bool = False, port: int = 443) -> list[dict]:
-    """Crawl domains into packs. The last four arguments exist for tests against a local server.
+                 insecure: bool = False, port: int = 443, allow_private: bool = False) -> list[dict]:
+    """Crawl domains into packs. The last five arguments exist for tests against a local server.
 
     Sites with a pack are skipped unless `refresh` is set, so an interrupted crawl resumes.
     """
@@ -378,8 +420,10 @@ async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: i
 
         async def one(domain):
             async with gate:
-                existing = out_dir / site_of(domain) / "manifest.json"
-                if budget.exhausted:
+                existing = out_dir / (site_of(domain) if valid_host(domain) else "_") / "manifest.json"
+                if not valid_host(domain):
+                    outcome = {"domain": str(domain)[:80], "pages": 0, "error": "not a host name"}
+                elif budget.exhausted:
                     outcome = {"domain": domain, "pages": 0, "skipped": "total_storage"}
                 elif existing.exists() and not refresh:
                     outcome = {"domain": domain, "pages": 0, "skipped": "have_pack"}
@@ -390,7 +434,7 @@ async def scrape(domains: list[str], out_dir: Path, depth: int = 1, max_pages: i
                         outcome = await asyncio.wait_for(
                             scrape_site(browser, domain, out_dir, depth, max_pages, max_site_bytes, budget,
                                         site_seconds, delay, respect_robots, insecure, port, media,
-                                        max_asset_bytes, max_scroll), site_seconds + 180)
+                                        max_asset_bytes, max_scroll, allow_private), site_seconds + 180)
                     except asyncio.TimeoutError:
                         outcome = {"domain": domain, "pages": 0, "error": "timeout"}
                 outcome["total_mb"] = round(budget.used / 1e6, 1)
@@ -406,5 +450,5 @@ def domains_from(list_file: Path, count: int, exclude: str = DEFAULT_EXCLUDE, sk
     pattern = re.compile(exclude, re.I) if exclude else None
     with Path(list_file).open() as handle:
         names = [row["domain"] for row in csv.DictReader(handle)]
-    names = [n for n in names if not (pattern and pattern.search(n))]
+    names = [n for n in names if valid_host(n) and not (pattern and pattern.search(n))]
     return names[skip: skip + count]

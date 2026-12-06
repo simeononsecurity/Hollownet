@@ -22,7 +22,7 @@ from hollownet import lists, pki
 from hollownet.catalog import CATEGORIES, Catalog
 from hollownet.dns import DnsServer, Resolver, answer
 from hollownet.packs import PackStore, key_of, stub_for
-from hollownet.render import SECTIONS, TOPICS, Renderer, css, svg
+from hollownet.render import PHRASES, SECTIONS, TOPICS, Renderer, css, svg
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -212,6 +212,21 @@ class Rendering(unittest.TestCase):
     def test_every_category_has_text_and_sections(self):
         self.assertEqual(set(CATEGORIES), set(TOPICS))
         self.assertEqual(set(CATEGORIES), set(SECTIONS))
+        self.assertEqual(set(CATEGORIES), set(PHRASES))
+
+    def test_phrase_banks_are_complete_and_templates_resolve(self):
+        import random
+        for category, bank in PHRASES.items():
+            for key in ("who", "did", "what", "tail", "more", "heads"):
+                self.assertGreaterEqual(len(bank[key]), 5, (category, key))
+            for template in bank["heads"]:
+                template.format(who="a", did="b", what="c", Who="A", What="C")
+            rng = random.Random(category)
+            seen = {self.renderer._sentence(rng, category) for _ in range(200)}
+            self.assertGreater(len(seen), 120, category)  # text must not repeat itself much
+            for text in list(seen)[:40]:
+                self.assertTrue(text[0].isupper() and text.endswith("."), text)
+                self.assertNotIn("{", text)
 
     def test_every_catalog_site_renders_every_page_kind(self):
         for host in self.catalog.hosts:
@@ -370,6 +385,147 @@ class CommandLine(unittest.TestCase):
         done = subprocess.run([sys.executable, "-m", "hollownet", "--version"], cwd=ROOT, capture_output=True, text=True)
         self.assertEqual(done.returncode, 0)
         self.assertRegex(done.stdout.strip(), r"^\d+\.\d+\.\d+$")
+
+
+class CustomOverlay(unittest.TestCase):
+    def store(self, tmp):
+        from hollownet.custom import CustomStore
+        return CustomStore(Path(tmp))
+
+    def test_file_by_path_and_index(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "files.example.com").mkdir(parents=True)
+            (root / "files.example.com" / "readme.txt").write_text("hello")
+            (root / "login.test").mkdir()
+            (root / "login.test" / "index.html").write_text("<h1>Sign in</h1>")
+            store = self.store(tmp)
+            body, ctype, status, _ = store.find("files.example.com", "/readme.txt")
+            self.assertEqual((body, status), (b"hello", 200))
+            self.assertTrue(ctype.startswith("text/plain"))
+            self.assertEqual(store.find("login.test", "/")[0], b"<h1>Sign in</h1>")
+            self.assertIsNone(store.find("files.example.com", "/missing"))
+            self.assertIsNone(store.find("not-listed.test", "/"))
+
+    def test_routes_control_type_status_download_and_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "payloads").mkdir(parents=True)
+            (root / "payloads" / "stage1.bin").write_bytes(b"\x4d\x5a payload bytes")
+            (root / "routes.json").write_text(json.dumps({
+                "files.example.com/update.bin": {
+                    "file": "payloads/stage1.bin", "type": "application/octet-stream",
+                    "download": "update.bin", "status": 200, "headers": {"X-Scenario": "phish-01"}},
+                "gone.test/old": {"file": "payloads/stage1.bin", "status": 410}}))
+            store = self.store(tmp)
+            body, ctype, status, headers = store.find("files.example.com", "/update.bin?v=2")
+            self.assertEqual((body[:2], ctype, status), (b"\x4d\x5a", "application/octet-stream", 200))
+            self.assertEqual(headers["Content-Disposition"], 'attachment; filename="update.bin"')
+            self.assertEqual(headers["X-Scenario"], "phish-01")
+            self.assertEqual(store.find("gone.test", "/old")[2], 410)
+
+    def test_eicar_is_served_verbatim(self):
+        # The operator drops a standard antivirus test file; the service serves the exact bytes.
+        eicar = r"X5O!P%@AP[4\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*"
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "mal.test").mkdir()
+            (Path(tmp) / "mal.test" / "eicar.com").write_text(eicar)
+            body, ctype, status, _ = self.store(tmp).find("mal.test", "/eicar.com")
+            self.assertEqual((body.decode(), status), (eicar, 200))  # served byte for byte
+
+    def test_file_cannot_escape_the_custom_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "secret.txt").write_text("secret")
+            (root / "routes.json").write_text(json.dumps({"evil.test/x": {"file": "../secret.txt"}}))
+            store = self.store(tmp)
+            self.assertIsNone(store.find("evil.test", "/x"))
+            self.assertIsNone(store.find("evil.test", "/../secret.txt"))
+            self.assertIsNone(store.find("evil.test", "/..%2fsecret.txt"))
+
+    def test_html_routes_appear_in_the_catalog(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "bank.test").mkdir()
+            (root / "bank.test" / "index.html").write_text("<h1>Bank</h1>")
+            urls = [row["url"] for row in self.store(tmp).start_urls()]
+            self.assertIn("https://bank.test/", urls)
+
+
+class RandomHostUnit(unittest.TestCase):
+    def test_match_exact_and_subtree_and_file(self):
+        from hollownet.server import RandomHosts
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "random-hosts.txt"
+            rh = RandomHosts(["bot.lab", ".fuzz.lab"], path)
+            self.assertTrue(rh.match("bot.lab") and rh.match("bot.lab:8443"))
+            self.assertTrue(rh.match("fuzz.lab") and rh.match("a.b.fuzz.lab"))
+            self.assertFalse(rh.match("bot.labx") or rh.match("example.com"))
+            path.write_text("# comment\nchaos.lab\n.swarm.lab\n\n")
+            rh._reload(force=True)
+            self.assertTrue(rh.match("chaos.lab") and rh.match("x.swarm.lab"))
+            self.assertEqual(rh.names, {"bot.lab", ".fuzz.lab", "chaos.lab", ".swarm.lab"})
+
+    def test_random_page_differs_each_call(self):
+        renderer = Renderer(Catalog())
+        pages = {renderer.random_page("bot.lab", "/") for _ in range(8)}
+        self.assertEqual(len(pages), 8)  # every call is a new page
+        for page in pages:
+            self.assertTrue(page.startswith("<!doctype html>"))
+            self.assertGreaterEqual(page.count("<a "), 10)
+
+
+class RouterTopology(unittest.TestCase):
+    def setUp(self):
+        from hollownet import router
+        self.router = router
+        self.plan = {"mode": "real", "pools": ["198.18.0.0/15"],
+                     "hosts": {"a.test": "93.184.216.34", "b.test": "151.101.1.69",
+                               "c.test": "23.209.188.5", "d.test": "93.184.216.99"}, "routes": []}
+
+    def test_topology_shape_and_bgp_mesh(self):
+        topo = self.router.build(self.plan, "10.9.0.2", transit_count=3, content_count=4)
+        self.assertEqual(len(topo["routers"]), 8)
+        edge = topo["routers"]["edge"]
+        self.assertEqual(sorted(p[0] for p in edge["peers"]), ["transit1", "transit2", "transit3"])
+        self.assertIn("0.0.0.0/0", edge["networks"])
+        # Every transit peers with every content; AS numbers are unique and private.
+        asns = [r["asn"] for r in topo["routers"].values()]
+        self.assertEqual(len(asns), len(set(asns)))
+        self.assertTrue(all(64512 <= a < 65535 for a in asns))
+        for t in ("transit1", "transit2", "transit3"):
+            self.assertEqual(sorted(p[0] for p in topo["routers"][t]["peers"] if p[0].startswith("content")),
+                             ["content1", "content2", "content3", "content4"])
+        originated = sum((topo["routers"][f"content{i}"]["networks"] for i in range(1, 5)), [])
+        for host_ip in self.plan["hosts"].values():
+            self.assertTrue(any(__import__("ipaddress").ip_address(host_ip) in __import__("ipaddress").ip_network(n)
+                                for n in originated), host_ip)
+
+    def test_frr_config_has_neighbors_networks_and_service_routes(self):
+        topo = self.router.build(self.plan, "10.9.0.2", 2, 2)
+        content = self.router.frr_config(topo["routers"]["content1"], "10.9.0.2")
+        self.assertIn("router bgp", content)
+        self.assertIn("remote-as", content)
+        self.assertIn("ip route", content)
+        self.assertIn("10.9.0.2", content)
+        edge = self.router.frr_config(topo["routers"]["edge"], "10.9.0.2")
+        self.assertIn("network 0.0.0.0/0", edge)
+
+    def test_write_produces_one_folder_per_router(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            topo = self.router.build(self.plan, "10.9.0.2", 2, 2)
+            written = self.router.write(topo, Path(tmp))
+            self.assertEqual(len(written), len(topo["routers"]))
+            for name in topo["routers"]:
+                self.assertTrue((Path(tmp) / name / "frr.conf").exists())
+                self.assertTrue((Path(tmp) / name / "daemons").read_text().startswith("bgpd=yes"))
+            self.assertTrue((Path(tmp) / "topology.json").exists())
+
+    def test_reserved_plan_uses_pool_prefixes(self):
+        topo = self.router.build({"mode": "reserved", "pools": ["198.18.0.0/15"], "hosts": {}, "routes": []},
+                                 "10.9.0.2", 2, 2)
+        nets = sum((topo["routers"][f"content{i}"]["networks"] for i in range(1, 3)), [])
+        self.assertTrue(any("198.18" in n for n in nets))
 
 
 class ReleaseCheck(unittest.TestCase):

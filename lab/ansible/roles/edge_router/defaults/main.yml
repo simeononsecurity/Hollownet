@@ -1,0 +1,6 @@
+client_interface: "ens19"
+client_network_address: "10.9.0.0"
+client_netmask: "255.255.255.0"
+client_gateway: "10.9.0.1"
+dhcp_range_start: "10.9.0.100"
+dhcp_range_end: "10.9.0.200"

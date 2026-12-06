@@ -39,6 +39,24 @@ _ANCHOR = re.compile(r"<a\s[^>]*?href\s*=\s*[\"']?(?:https?:|/)", re.I)
 _BODY_END = re.compile(r"</body\s*>", re.I)
 
 
+_BLOB = re.compile(r"[0-9a-f]{64}")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _safe_text(value) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= 4096 and not _CONTROL.search(value)
+
+
+def _safe_url(value) -> bool:
+    return _safe_text(value) and value.startswith(("https://", "http://"))
+
+
+def _safe_entry(key, entry) -> bool:
+    """Blob names must be content hashes, so a manifest cannot point at other files."""
+    return (_safe_text(key) and isinstance(entry, dict) and isinstance(entry.get("blob"), str)
+            and bool(_BLOB.fullmatch(entry["blob"])) and _safe_text(entry.get("type")) and len(entry["type"]) <= 200)
+
+
 def key_of(url: str) -> str:
     """Normalize a URL to the manifest key form: host/path?query."""
     parts = urlsplit(url if "//" in url else "//" + url)
@@ -114,6 +132,11 @@ class PackStore:
                     data = json.loads(manifest.read_text())
                     pack = Pack(data["site"], manifest.parent, data["start"], data["entries"], data.get("redirects", {}))
                 except (ValueError, KeyError, OSError):
+                    continue
+                # A pack is data from somewhere else. Keep only entries that are safe to serve.
+                pack.entries = {k: e for k, e in pack.entries.items() if _safe_entry(k, e)}
+                pack.redirects = {k: v for k, v in pack.redirects.items() if _safe_text(k) and _safe_url(v)}
+                if not _safe_url(pack.start):
                     continue
                 for key, entry in pack.entries.items():
                     index.setdefault(key, (pack, entry))

@@ -20,11 +20,15 @@ def _serve(args) -> int:
     if not (pki_dir / "issuing" / "issuing.key").exists():
         print(f"No PKI under {pki_dir}. Run: python -m hollownet pki init --state {args.state}", file=sys.stderr)
         return 2
+    if (pki_dir / "root" / "root.key").exists():
+        print("Warning: the root CA key is on this host. Move it to offline storage, or create the "
+              "authority with --discard-root-key.", file=sys.stderr)
     app = App(pki_dir, seed=args.seed, bind=args.bind, http_port=args.http_port,
               https_port=args.https_port, redirect_http=not args.no_redirect,
               public_https_port=args.public_https_port,
               access_log=None if args.quiet else sys.stdout,
-              packs_dir=Path(args.packs), proxy_port=args.proxy_port)
+              packs_dir=Path(args.packs), proxy_port=args.proxy_port,
+              custom_dir=Path(args.custom), random_hosts=args.random_host)
     app.start()
     dns = None
     if args.dns_port >= 0:
@@ -46,7 +50,7 @@ def _serve(args) -> int:
 def _pki(args) -> int:
     pki_dir = Path(args.state) / "pki"
     if args.action == "init":
-        info = pki.init(pki_dir, org=args.org, force=args.force)
+        info = pki.init(pki_dir, org=args.org, force=args.force, keep_root_key=not args.discard_root_key)
         print(json.dumps(info))
         return 0
     issuer = pki.Issuer(pki_dir)
@@ -111,6 +115,17 @@ def _scrape(args) -> int:
     return 0 if good or summary["skipped"] else 1
 
 
+def _router(args) -> int:
+    from . import router
+
+    plan_data = json.loads(Path(args.plan).read_text())
+    topology = router.build(plan_data, args.service_ip, args.transit, args.content)
+    written = router.write(topology, Path(args.out))
+    print(json.dumps({"routers": len(topology["routers"]), "client_network": topology["client_network"],
+                      "client_gateway": topology["client_gateway"], "out": args.out, "files": len(written)}))
+    return 0
+
+
 def _plan(args) -> int:
     from . import plan
 
@@ -133,6 +148,11 @@ def main(argv=None) -> int:
     serve = sub.add_parser("serve", help="run the web front and the DNS responder")
     serve.add_argument("--state", default="state", help="folder with pki/ (default: state)")
     serve.add_argument("--packs", default="packs", help="folder with mirrored site packs (default: packs)")
+    serve.add_argument("--custom", default="custom",
+                       help="folder with operator-supplied pages and files, served verbatim (default: custom)")
+    serve.add_argument("--random-host", action="append", default=[], metavar="NAME",
+                       help="a host that serves a fresh random page on every request (repeatable). "
+                            "A leading dot matches a subtree, e.g. .bots.lab. Also read from <custom>/random-hosts.txt")
     serve.add_argument("--seed", default="hollownet", help="changes every generated page")
     serve.add_argument("--bind", default="0.0.0.0")
     serve.add_argument("--http-port", type=int, default=80)
@@ -152,6 +172,8 @@ def main(argv=None) -> int:
     p.add_argument("--state", default="state")
     p.add_argument("--org", default="Hollownet Lab")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--discard-root-key", action="store_true",
+                   help="init: never write the root key to disk. Safest for a service host")
     p.set_defaults(func=_pki)
 
     a = sub.add_parser("audit", help="crawl a running service and report dead ends")
@@ -201,6 +223,14 @@ def main(argv=None) -> int:
     pl.add_argument("--out", default="state/address-plan.json")
     pl.add_argument("--print-routes", action="store_true", help="print the local route commands for the service host")
     pl.set_defaults(func=_plan)
+
+    rt = sub.add_parser("router", help="generate an FRR routed topology with BGP from an address plan")
+    rt.add_argument("--plan", default="state/address-plan.json")
+    rt.add_argument("--service-ip", default="10.9.0.2", help="address the Hollownet service answers on")
+    rt.add_argument("--transit", type=int, default=3, help="transit routers")
+    rt.add_argument("--content", type=int, default=4, help="content routers")
+    rt.add_argument("--out", default="lab/router/generated")
+    rt.set_defaults(func=_router)
 
     c = sub.add_parser("catalog", help="print start URLs as JSON")
     c.set_defaults(func=lambda _a: print(json.dumps(Catalog().export(), indent=1)) or 0)

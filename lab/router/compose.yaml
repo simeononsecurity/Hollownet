@@ -1,0 +1,25 @@
+# Runs the generated FRR topology as containers on one host, for a standalone
+# routed simulation without separate VMs. Generate the configs first:
+#   hollownet plan --mode reserved --out state/address-plan.json
+#   hollownet router --plan state/address-plan.json --out lab/router/generated
+# then: docker compose -f lab/router/compose.yaml up -d
+# Each router forwards in its own network namespace; FRR distributes the routes.
+# This file is a template: one service per router. The generator writes a
+# matching compose fragment you can paste below when the topology changes.
+x-frr: &frr
+  image: quay.io/frrouting/frr:10.5.1
+  cap_add: [NET_ADMIN, SYS_ADMIN, NET_RAW]
+  privileged: true
+  restart: unless-stopped
+
+services:
+  edge:
+    <<: *frr
+    volumes: ["./generated/edge:/etc/frr:ro"]
+  transit1:
+    <<: *frr
+    volumes: ["./generated/transit1:/etc/frr:ro"]
+  content1:
+    <<: *frr
+    volumes: ["./generated/content1:/etc/frr:ro"]
+# Add the remaining routers from lab/router/generated/ the same way.

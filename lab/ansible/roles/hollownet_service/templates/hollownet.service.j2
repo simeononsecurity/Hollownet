@@ -1,0 +1,25 @@
+[Unit]
+Description=Hollownet offline internet
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=hollownet
+Group=hollownet
+ExecStart=/opt/hollownet/venv/bin/hollownet serve --state /var/lib/hollownet \
+  --packs /var/lib/hollownet/packs --custom /var/lib/hollownet/custom \
+  --answer-ip {{ service_ip }} --address-plan /var/lib/hollownet/address-plan.json
+Restart=on-failure
+RestartSec=2
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/hollownet/pki
+ReadOnlyPaths=/var/lib/hollownet/packs /var/lib/hollownet/custom
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

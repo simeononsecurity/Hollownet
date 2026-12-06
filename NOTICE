@@ -1,0 +1,9 @@
+Hollownet
+Copyright 2026 SimeonOnSecurity
+
+This product is licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+Site names in hollownet/data/sites.json that belong to real organizations are
+used only to label simulated pages in an isolated lab. Hollownet is not
+affiliated with, endorsed by, or sponsored by any of them. All trademarks
+belong to their owners. The repository ships no content from those sites.

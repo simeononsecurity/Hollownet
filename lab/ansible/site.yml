@@ -1,0 +1,16 @@
+# Configures the lab: the Hollownet service, the edge router with BGP and DHCP,
+# and the clients that trust the lab root. Run after OpenTofu creates the guests.
+- name: Hollownet service
+  hosts: service
+  become: true
+  roles: [hollownet_service]
+
+- name: Edge router
+  hosts: edge
+  become: true
+  roles: [edge_router]
+
+- name: Lab clients
+  hosts: clients
+  become: true
+  roles: [lab_client]

@@ -16,12 +16,17 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 - [Install](#install)
 - [Connect clients](#connect-clients)
 - [Mirror real sites](#mirror-real-sites)
+- [Custom pages](#custom-pages)
+- [Random pages for bots](#random-pages-for-bots)
 - [Address plan](#address-plan)
+- [Routed topology](#routed-topology)
+- [Lab build](#lab-build)
 - [Use with a bot driver](#use-with-a-bot-driver)
 - [Commands](#commands)
 - [Tests and CI](#tests-and-ci)
 - [Documentation](#documentation)
 - [Roadmap](#roadmap)
+- [Names and trademarks](#names-and-trademarks)
 
 ## Features
 
@@ -32,6 +37,9 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 - **No dead ends.** Every page links onward. An unmirrored URL of a mirrored site lands on a mirrored page of the same site. A page with too few links gains a related-links block.
 - **Stable.** The same URL always shows the same page. Change `--seed` for a different web.
 - **HTTP/2 and HTTP/3** through an optional Caddy front that issues per-host certificates under the same lab authority.
+- **Custom pages and files.** Drop an operator-supplied page, download, or red-team payload at any URL. Served verbatim at the highest priority. See [custom pages](#custom-pages).
+- **Routed topology.** Generate FRR routers with eBGP and simulated public address space from an address plan, so a bot's traffic crosses several hops and autonomous systems.
+- **Lab build.** OpenTofu, Packer, and Ansible stand up an isolated lab on Proxmox VE.
 - **Checks itself.** `audit` crawls the service and fails on any dead end, bad asset, or certificate error.
 
 ![Quick start in a terminal: create the authority, start the service, fetch two sites, compare certificates, audit](docs/media/quickstart.gif)
@@ -55,7 +63,7 @@ A request is answered by the first match: a built-in path under `/_hn/`, a mirro
 Needs Python 3.10 or newer on Linux or macOS.
 
 ```sh
-git clone <this repository> hollownet && cd hollownet
+git clone https://github.com/simeononsecurity/Hollownet.git && cd Hollownet
 python3 -m pip install .
 hollownet pki init --state state
 hollownet serve --state state --http-port 8080 --https-port 8443 --dns-port 5353
@@ -91,7 +99,7 @@ sudo hollownet serve --state /var/lib/hollownet --packs /var/lib/hollownet/packs
 HOLLOWNET_ANSWER_IP=10.9.0.2 docker compose -f deploy/compose.yaml up -d --build
 ```
 
-The image builds locally. Nothing is pushed to a registry. The container runs as an unprivileged user with a read-only file system. The first start creates the certificate authority in the `hollownet_state` volume. Packs are read from `packs/` beside the repository. Fetch the root certificate with `curl -o root.crt http://127.0.0.1/_hn/root.crt`.
+The image builds locally. Nothing is pushed to a registry. The container runs as an unprivileged user with a read-only file system. The first start creates the certificate authority in the `hollownet_state` volume. Packs are read from `packs/` and custom pages from `custom/`, both beside the repository (mounted read-only). Fetch the root certificate with `curl -o root.crt http://127.0.0.1/_hn/root.crt`.
 
 ### Docker with Caddy, for HTTP/2 and HTTP/3
 
@@ -154,6 +162,36 @@ Depth multiplies fast: a site with 50 links per page has about 125,000 pages thr
 
 Copy the `packs/` folder next to the service. The service loads new packs within five seconds, no restart.
 
+## Random pages for bots
+
+Give your bots a host that serves a brand-new random page on every request, so repeated fetches of the same URL never return the same page. Name the host on the command line, or list it in a file you can edit without a restart:
+
+```sh
+hollownet serve --state state --random-host bot.lab --random-host .fuzz.lab
+```
+
+- `--random-host NAME` is repeatable.
+- A leading dot matches a whole subtree: `.fuzz.lab` matches `a.fuzz.lab`, `b.fuzz.lab`, and so on, so a bot can use an endless set of names.
+- Names also come from `<custom>/random-hosts.txt`, one per line (`#` for comments). Edit that file and the change takes effect within five seconds, no restart.
+
+Each request to a random host gets a fresh page with its own certificate and a `no-store` cache header. Exact names appear in `/_hn/catalog.json` under the `custom`-adjacent `random` category; subtree patterns do not, since they stand for many names.
+
+## Routed topology
+
+Turn an address plan into FRR routers with eBGP, so a bot's traffic crosses several networks before it reaches a site:
+
+```sh
+hollownet plan --mode reserved --out state/address-plan.json
+hollownet router --plan state/address-plan.json --out lab/router/generated --transit 3 --content 4
+docker compose -f lab/router/compose.yaml up -d
+```
+
+The generator builds an edge router, transit routers, and content routers in the private AS range from 64512. Content routers advertise the site prefixes they own and route them to the service. A traceroute from a client then shows several hops across distinct autonomous systems. Details: [lab/README.md](lab/README.md).
+
+## Lab build
+
+`lab/` holds OpenTofu, Packer, and Ansible to stand up an isolated lab on Proxmox VE: a base template, two isolated bridges, guests for the service, an edge router, and clients, and the configuration that makes clients trust the lab root and resolve through the service. See [lab/README.md](lab/README.md).
+
 ## Address plan
 
 Each crawled pack records the public addresses its hosts had. `plan` turns those into an address plan for the DNS responder and for routing:
@@ -165,6 +203,42 @@ hollownet serve --state state --address-plan state/address-plan.json
 ```
 
 Use `real` mode only on a network with no path to the internet. Run the printed `ip route` commands on the service host so it answers for every planned address, and route those ranges from your clients to the service host. Status: the plan and the DNS answers have tests. Routed traffic has not been tested end to end yet.
+
+## Custom pages
+
+Place exact content in the simulation at a URL you choose: a scenario landing page, a file a bot should download, an antivirus test file, or a red-team payload for a controlled exercise. Hollownet serves the bytes you put there and generates nothing. The overlay wins over mirrored and generated pages, so it overrides any name.
+
+Default folder: `custom/` beside the service, or `--custom <dir>`.
+
+```
+custom/<host>/<path>        served at https://<host>/<path>
+custom/<host>/index.html    served at https://<host>/
+custom/routes.json          optional per-URL settings
+```
+
+A plain file is enough:
+
+```sh
+mkdir -p custom/files.example.com
+cp stage1.bin custom/files.example.com/update.bin
+# https://files.example.com/update.bin now serves that file
+```
+
+`routes.json` sets content type, status, a download prompt, and extra headers:
+
+```json
+{
+  "files.example.com/update.bin": {
+    "file": "payloads/stage1.bin",
+    "type": "application/octet-stream",
+    "download": "update.bin",
+    "headers": {"X-Scenario": "phish-01"}
+  },
+  "mal.example/eicar.com": { "file": "eicar/eicar.com" }
+}
+```
+
+`file` is resolved under the custom folder and cannot escape it. The overlay reloads within five seconds, no restart. Use this only inside your own isolated lab.
 
 ## Use with a bot driver
 
@@ -186,12 +260,13 @@ Feed those URLs to the driver. From any page, a bot that clicks links keeps find
 | `lists fetch`, `lists merge` | Download public domain rankings, merge them, write a difference report |
 | `crawl` (alias `scrape`) | Crawl sites into `packs/`, with depth, page, storage, and time caps |
 | `plan` | Write an address plan from crawled packs |
+| `router` | Generate an FRR routed topology with BGP from an address plan |
 | `audit` | Crawl a running service over HTTPS and report dead ends, bad assets, and certificate errors |
 | `catalog` | Print start URLs as JSON |
 
 Every command takes `--help`.
 
-`serve` options: `--state`, `--packs`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--quiet`.
+`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--quiet`.
 
 Service paths:
 
@@ -199,9 +274,10 @@ Service paths:
 | --- | --- |
 | `/_hn/root.crt` | Root certificate download, served on plain HTTP too |
 | `/_hn/catalog.json` | Start URLs, served on plain HTTP too |
+| `/_hn/ask` | Host-name check for a TLS proxy in front (`?domain=`) |
 | `/_hn/health` | Health check |
 
-The access log is one JSON object per request on standard output: time, client, host, target, status, bytes, and the kind of answer (`home`, `item`, `mirror-page`, `mirror-asset`, `mirror-remap`, `stub`, and so on).
+The access log is one JSON object per request on standard output: time, client, host, target, status, bytes, and the kind of answer (`home`, `item`, `mirror-page`, `mirror-asset`, `mirror-remap`, `custom`, `random`, `stub`, and so on).
 
 ## Tests and CI
 
@@ -237,6 +313,7 @@ Dependabot updates Python packages, actions, and container images weekly. Action
 | [docs/setup.md](docs/setup.md) | Install on a host or in containers, service unit, client setup, crawl host, upgrades, removal |
 | [docs/browser-trust.md](docs/browser-trust.md) | Root certificate trust and browser policies per platform |
 | [docs/troubleshooting.md](docs/troubleshooting.md) | Symptoms, causes, fixes |
+| [lab/README.md](lab/README.md) | Lab build with OpenTofu, Packer, Ansible, and the routed topology |
 | [docs/design.md](docs/design.md) | Design note: parts, request flow, failure modes, test plan |
 | [docs/decisions.md](docs/decisions.md) | Decisions, open decision points, assumptions |
 | [SECURITY.md](SECURITY.md) | Safe use and vulnerability reports |
@@ -244,10 +321,14 @@ Dependabot updates Python packages, actions, and container images weekly. Action
 
 ## Roadmap
 
-- Lab build with OpenTofu, Packer, and Ansible.
-- Routers: an edge gateway, then FRR with BGP between simulated networks.
-- Richer generated text, connectivity-check endpoints, per-site latency profiles.
+- End-to-end test of the routed topology on hardware.
+- Connectivity-check endpoints and per-site latency profiles.
+- A richer set of site templates.
+
+## Names and trademarks
+
+The catalog includes names of real websites so a lab looks like the real internet. Pages under those names are generated placeholders. Hollownet is not affiliated with, endorsed by, or sponsored by any of those organizations, and ships none of their content. Mirrored packs you crawl yourself hold their owners' content: use them only inside your own isolated lab and never publish them.
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE).
+Apache-2.0. See [LICENSE](LICENSE), [NOTICE](NOTICE), and [THIRD_PARTY.md](THIRD_PARTY.md). Changes: [CHANGELOG.md](CHANGELOG.md).

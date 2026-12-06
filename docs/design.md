@@ -52,6 +52,9 @@ flowchart LR
 | Renderer | `hollownet/render.py` | Pages as a pure function of seed, host, path, and query. Layout varies by category. Images are generated SVG |
 | Packs | `hollownet/packs.py`, `hollownet/scrape.py` | Scrape, store, replay, remap |
 | Lists | `hollownet/lists.py` | Fetch, merge, and compare public domain rankings |
+| Custom overlay | `hollownet/custom.py` | Operator files served verbatim at chosen URLs, highest priority |
+| Random hosts | `hollownet/server.py` (`RandomHosts`) | Configured hosts that serve a fresh random page per request |
+| Router | `hollownet/router.py` | FRR topology and BGP config from an address plan |
 | Audit | `hollownet/audit.py` | Crawls over HTTPS with the root as the only trust anchor. Follows redirects. Fails on dead ends, bad assets, and certificate errors |
 
 Request flow: a path under `/_hn/` serves a built-in asset. A pack lookup comes next. Everything else goes to the renderer, so no URL returns an error page.
@@ -73,7 +76,8 @@ An address plan is a JSON file: `{"pools": ["198.18.0.0/15"], "hosts": {"name": 
 
 `hollownet/scrape.py` renders each page in headless Chromium, scrolls to trigger lazy content, removes scripts, frames, and fixed overlays, and saves the document. Responses for styles, images, and fonts are saved by URL. `hollownet/packs.py` replays them:
 
-1. Exact URL match, then the same path without its query (cache-busting queries change).
+1. The custom overlay (operator files).
+2. Exact pack URL match, then the same path without its query (cache-busting queries change).
 2. A redirect the real site issued, when one was recorded.
 3. A harmless empty response for a subresource nobody captured (decided by `Sec-Fetch-Dest` or file extension).
 4. For any other URL of a mirrored site: a redirect to a mirrored page of the same site, chosen by a seeded hash so the mapping is stable.

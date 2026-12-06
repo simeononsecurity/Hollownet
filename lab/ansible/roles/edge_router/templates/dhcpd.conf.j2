@@ -1,0 +1,11 @@
+# Hands lab clients an address and points DNS at the Hollownet service, so every
+# name they look up resolves inside the simulation.
+default-lease-time 3600;
+max-lease-time 7200;
+authoritative;
+option domain-name-servers {{ service_ip }};
+subnet {{ client_network_address }} netmask {{ client_netmask }} {
+  range {{ dhcp_range_start }} {{ dhcp_range_end }};
+  option routers {{ client_gateway }};
+  option domain-name-servers {{ service_ip }};
+}

@@ -1,0 +1,5 @@
+pve_url  = "https://PVE-HOST:8006/api2/json"
+pve_node = "pve2"
+iso_file = "cephfs:iso/debian-13.1.0-amd64-netinst.iso"
+template_id = 9000
+storage  = "local-lvm"

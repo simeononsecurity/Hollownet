@@ -1,7 +1,11 @@
 # Deployment state: CA keys, issued certificates. Never commit.
 /state/
-# Mirrored site packs hold third-party content. Never commit.
-/packs/
+# Mirrored packs and custom scenario content hold non-public material. Never commit
+# the content; keep only the explanatory READMEs.
+/packs/*
+!/packs/README.md
+/custom/*
+!/custom/README.md
 # Per-checkout notes, deny lists, working files
 /.local/
 __pycache__/
@@ -15,3 +19,11 @@ __pycache__/
 .ruff_cache/
 .venv/
 root.crt
+
+# Lab: real variable files and generated router configs
+lab/terraform/terraform.tfvars
+lab/terraform/.terraform/
+lab/terraform/*.tfstate*
+lab/packer/debian.auto.pkrvars.hcl
+lab/ansible/inventory.ini
+lab/router/generated/

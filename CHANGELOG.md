@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.5.0
+
+- Random-page hosts: `--random-host NAME` (repeatable, subtree match with a leading dot, or a live-editable `random-hosts.txt`) serves a fresh random page on every request, for bots that must never see the same page twice.
+
+- Custom overlay: operator-supplied pages and files served verbatim at a chosen URL, highest priority, with per-URL content type, status, download, and headers.
+- Routed topology generator: FRR routers with eBGP and simulated public address space from an address plan (`hollownet router`).
+- Lab build under `lab/`: OpenTofu, Packer, and Ansible for an isolated Proxmox lab; a Docker FRR compose for a standalone routed topology.
+- Richer generated text from per-category phrase banks in place of word salad.
+- Security hardening from an independent review: host-name validation before any certificate or pack path, bounded request bodies, per-site SAN cap with a wildcard fallback, a site-count cap, LRU of TLS contexts, a connection cap, CSP and nosniff on mirrored content, manifest entry validation, crawler SSRF guard against private addresses, pack-folder path checks, an `/_hn/ask` endpoint for proxies, and an option to keep the root key off the service host.
+
+
+## 0.3.0
+
+First public release.
+
+- Web front with one certificate per site, chosen by TLS server name and issued on first use from a per-deployment certificate authority.
+- DNS responder answering every name, with single-address and address-plan modes.
+- Generated sites for 110 catalog names and any other host, stable for a given seed.
+- Crawler: breadth-first to a set depth, with page, site storage, total storage, and time caps, scroll-to-bottom, optional video and audio capture, and resume.
+- Pack replay at original URLs, remap of unmirrored URLs, byte-range requests, cross-origin headers on assets.
+- Domain ranking fetch and merge with a difference report.
+- Address plan command with real and reserved modes.
+- Container files: unprivileged image, compose file, and an optional Caddy front for HTTP/2 and HTTP/3.
+- `audit` command, browser walk tool, demo recorder tools.
+- Unit, regression, golden, and browser tests. CI, CodeQL, dependency, secret, and container scanning workflows.
+
+Known limits
+
+- The built-in web front serves HTTP/1.1. Use the Caddy front for HTTP/2 and HTTP/3.
+- Routed traffic for address plans has not been tested end to end.
+- Generated text is built from small phrase banks and reads as filler up close.
+- Segment video streams (HLS, DASH) are not mirrored.

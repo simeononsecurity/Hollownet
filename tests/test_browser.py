@@ -15,12 +15,16 @@ from hollownet import pki, scrape
 from hollownet.server import App
 
 ENABLED = os.environ.get("HOLLOWNET_BROWSER_TESTS") == "1"
-TALL_PAGE = b"""<html><body><h1>Tall</h1><a href="/a">a</a><a href="/b">b</a><a href="/c">c</a><a href="/d">d</a>
-<video src="/clip.mp4" autoplay muted></video><div style="height:3000px"></div>
-<div style="position:fixed;top:0;left:0;width:100%;height:100%" id="cookie-consent">Accept cookies</div>
-<script>let n=0;addEventListener('scroll',()=>{if(n<6&&innerHeight+scrollY>=document.body.scrollHeight-50){n++;
-const d=document.createElement('div');d.style.height='3000px';d.innerHTML='<img src="/lazy'+n+'.png">';
-document.body.appendChild(d);}});</script>""" + b"x" * 5000 + b"</body></html>"
+_FILLER = "The lab page carries enough real text to pass the quality gate. " * 12
+_SECTIONS = "".join(
+    f'<section style="min-height:1100px"><h2>Block {i}</h2><p>{_FILLER}</p>'
+    f'<img src="/lazy{i}.png" loading="lazy" width="120" height="120" alt="block {i}"></section>'
+    for i in range(1, 7))
+TALL_PAGE = (
+    '<html><head><title>Tall Test</title></head><body><h1>Tall Test</h1>'
+    '<nav><a href="/a">a</a> <a href="/b">b</a> <a href="/c">c</a> <a href="/d">d</a></nav>'
+    '<div style="position:fixed;top:0;left:0;width:100%;height:100%" id="cookie-consent">Accept cookies</div>'
+    '<video src="/clip.mp4" muted></video>' + _SECTIONS + "</body></html>").encode()
 
 
 @unittest.skipUnless(ENABLED, "set HOLLOWNET_BROWSER_TESTS=1 to run browser tests")
@@ -62,13 +66,17 @@ class Crawl(unittest.TestCase):
         results = asyncio.run(scrape.scrape(
             list(domains), out, respect_robots=False, insecure=True, port=self.app.https_port, delay=0,
             log=lambda *a, **k: None, executable=os.environ.get("HOLLOWNET_CHROME") or None,
-            browser_args=["--no-proxy-server"], **options))
+            browser_args=["--no-proxy-server"], allow_private=True, **options))
         manifest = out / "localhost" / "manifest.json"
         return results[0], (json.loads(manifest.read_text()) if manifest.exists() else None), out
 
     def test_scroll_cap_limits_lazy_content(self):
-        _, manifest, _ = self.crawl("capped", depth=0, max_scroll=7000)
-        self.assertEqual(sorted(k for k in manifest["entries"] if "lazy" in k), ["localhost/lazy1.png", "localhost/lazy2.png"])
+        full = self.crawl("uncapped", depth=0, max_scroll=30000)[1]
+        full_count = len([k for k in full["entries"] if "lazy" in k])
+        capped = self.crawl("capped", depth=0, max_scroll=2200)[1]
+        capped_count = len([k for k in capped["entries"] if "lazy" in k])
+        self.assertEqual(full_count, 6)
+        self.assertLess(capped_count, full_count)  # a short cap loads fewer below-the-fold images
 
     def test_full_scroll_snapshot_and_media(self):
         result, manifest, out = self.crawl("full", depth=0, media=True, max_asset_bytes=50_000_000)
@@ -86,6 +94,16 @@ class Crawl(unittest.TestCase):
         self.assertNotIn("localhost/clip.mp4", manifest["entries"])
         result, manifest, _ = self.crawl("small", depth=0, media=True, max_asset_bytes=100_000)
         self.assertEqual(result["media"], 0)
+
+    def test_private_addresses_are_refused_by_default(self):
+        # The local test site is on loopback. Without the test switch the crawler must not touch it.
+        out = self.root / "guarded"
+        result = asyncio.run(scrape.scrape(
+            ["localhost"], out, respect_robots=False, insecure=True, port=self.app.https_port, delay=0, depth=0,
+            log=lambda *a, **k: None, executable=os.environ.get("HOLLOWNET_CHROME") or None,
+            browser_args=["--no-proxy-server"]))[0]
+        self.assertEqual(result["pages"], 0)
+        self.assertFalse((out / "localhost").exists())
 
     def test_rerun_skips_and_refresh_recrawls(self):
         self.crawl("resume", depth=0)
@@ -116,7 +134,7 @@ class DepthAndCaps(unittest.TestCase):
         return asyncio.run(scrape.scrape(
             ["localhost"], out, respect_robots=False, insecure=True, port=self.app.https_port, delay=0,
             log=lambda *a, **k: None, executable=os.environ.get("HOLLOWNET_CHROME") or None,
-            browser_args=["--no-proxy-server"], **options))[0], out
+            browser_args=["--no-proxy-server"], allow_private=True, **options))[0], out
 
     def test_page_cap(self):
         result, _ = self.crawl("pages", depth=3, max_pages=6)

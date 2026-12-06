@@ -1,0 +1,21 @@
+# Trusts the lab root so the client's tools and browsers see valid certificates.
+- name: Fetch the lab root certificate from the service
+  get_url:
+    url: "http://{{ service_ip }}/_hn/root.crt"
+    dest: /usr/local/share/ca-certificates/hollownet-root.crt
+
+- name: Update the system trust store
+  command: update-ca-certificates
+  changed_when: true
+
+- name: Install Firefox policy so Firefox trusts the system root and skips secure DNS
+  copy:
+    src: firefox-policies.json
+    dest: /etc/firefox/policies/policies.json
+  ignore_errors: true
+
+- name: Install Chrome policy
+  copy:
+    src: chrome-policy.json
+    dest: /etc/opt/chrome/policies/managed/hollownet.json
+  ignore_errors: true

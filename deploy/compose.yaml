@@ -21,9 +21,12 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     tmpfs: [/tmp]
+    pids_limit: 1024
+    mem_limit: 2g
     volumes:
       - hollownet_state:/data/state
       - ../packs:/data/packs:ro
+      - ../custom:/data/custom:ro
 volumes:
   # Holds the lab certificate authority. Remove with: docker compose -f deploy/compose.yaml down -v
   hollownet_state:

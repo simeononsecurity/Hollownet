@@ -8,24 +8,14 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
+import os
 import random
+from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
 from .catalog import Catalog, Site
 
-GENERAL = (
-    "report update guide review launch plan study market team city region system network "
-    "service project season record budget policy schedule release partner community survey "
-    "program standard archive feature design index summary forecast platform channel"
-).split()
-ADJ = (
-    "new local global quiet rapid steady major early final open shared modern regional "
-    "public private annual daily practical detailed complete compact reliable popular"
-).split()
-VERBS = (
-    "announces expands reviews tests confirms outlines publishes delays opens tracks "
-    "compares explains updates plans measures adopts restores introduces"
-).split()
 TOPICS = {
     "news": "election council weather transit economy harbor stadium court school hospital storm festival housing energy trade".split(),
     "shop": "jacket kettle backpack headphones lamp desk blender sneakers monitor tent notebook charger sofa watch cookware".split(),
@@ -48,11 +38,17 @@ SECTIONS = {
     "corporate": ["Products", "Solutions", "Customers", "Company", "Careers", "Contact"],
     "forum": ["Hot", "New", "Top", "Help", "Showcase", "Rules"],
 }
+# Phrase banks per site type: who, did, what, tail, standalone sentences, headline shapes.
+PHRASES = json.loads((Path(__file__).parent / "data" / "phrases.json").read_text())
 FOOTER = ["About", "Help", "Privacy", "Terms", "Contact", "Sitemap"]
 
 
 def _digest(*parts: str) -> int:
     return int.from_bytes(hashlib.sha256("|".join(parts).encode()).digest()[:8], "big")
+
+
+def _cap(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _slug(text: str) -> str:
@@ -69,23 +65,19 @@ class Renderer:
 
     # ---- text -----------------------------------------------------------
     def _headline(self, rng: random.Random, category: str) -> str:
-        topic = rng.choice(TOPICS[category])
-        forms = (
-            f"{rng.choice(ADJ)} {topic} {rng.choice(GENERAL)} {rng.choice(VERBS)} {rng.choice(ADJ)} {rng.choice(GENERAL)}",
-            f"{topic} {rng.choice(GENERAL)}: {rng.choice(ADJ)} {rng.choice(GENERAL)} for the {rng.choice(GENERAL)}",
-            f"how the {rng.choice(ADJ)} {topic} {rng.choice(GENERAL)} {rng.choice(VERBS)} a {rng.choice(GENERAL)}",
-        )
-        return rng.choice(forms).capitalize()
+        bank = PHRASES[category]
+        who, did, what = rng.choice(bank["who"]), rng.choice(bank["did"]), rng.choice(bank["what"])
+        text = rng.choice(bank["heads"]).format(who=who, did=did, what=what, Who=_cap(who), What=_cap(what))
+        return _cap(text)
 
     def _sentence(self, rng: random.Random, category: str) -> str:
-        words = [rng.choice(ADJ), rng.choice(TOPICS[category]), rng.choice(GENERAL), rng.choice(VERBS),
-                 "the", rng.choice(ADJ), rng.choice(GENERAL), "for", "the", rng.choice(GENERAL)]
-        if rng.random() < 0.5:
-            words += ["and", rng.choice(VERBS), "a", rng.choice(ADJ), rng.choice(TOPICS[category])]
-        return "The " + " ".join(words) + "."
+        bank = PHRASES[category]
+        if rng.random() < 0.3:
+            return rng.choice(bank["more"])
+        return f"{_cap(rng.choice(bank['who']))} {rng.choice(bank['did'])} {rng.choice(bank['what'])}{rng.choice(bank['tail'])}."
 
     def _paragraph(self, rng: random.Random, category: str) -> str:
-        return " ".join(self._sentence(rng, category) for _ in range(rng.randint(3, 7)))
+        return " ".join(self._sentence(rng, category) for _ in range(rng.randint(3, 6)))
 
     # ---- links ----------------------------------------------------------
     def _item_href(self, rng: random.Random, category: str) -> tuple[str, str]:
@@ -128,7 +120,7 @@ class Renderer:
                 f"{rng.randint(1, 59)}:{rng.randint(0, 59):02d} · {rng.randint(1, 900)}K views" if video
                 else f"{rng.randint(1, 23)} hours ago · {rng.randint(2, 400)} comments")
             out.append(
-                f'<article class="card"><a href="{href}">{self._img(rng, site, 320, 180)}'
+                f'<article class="card"><a href="{html.escape(href, True)}">{self._img(rng, site, 320, 180)}'
                 f"<h3>{html.escape(title)}</h3></a><p class=\"meta\">{meta}</p></article>"
             )
         return '<div class="grid">' + "".join(out) + "</div>"
@@ -139,13 +131,13 @@ class Renderer:
             href, title = self._cross(rng, site) if cross else self._item_href(rng, site.category)
             shown = href.split("//")[-1] if cross else site.host + href
             rows.append(
-                f'<li><a href="{href}">{html.escape(title)}</a><br><span class="meta">{html.escape(shown[:70])}</span>'
+                f'<li><a href="{html.escape(href, True)}">{html.escape(title)}</a><br><span class="meta">{html.escape(shown[:70])}</span>'
                 f"<p>{self._sentence(rng, site.category)}</p></li>"
             )
         return '<ol class="results">' + "".join(rows) + "</ol>"
 
     def _around(self, rng, site, count=6) -> str:
-        links = "".join(f'<li><a href="{h}">{html.escape(t)}</a></li>' for h, t in
+        links = "".join(f'<li><a href="{html.escape(h, True)}">{html.escape(t)}</a></li>' for h, t in
                         (self._cross(rng, site) for _ in range(count)))
         return f'<aside><h2>Around the web</h2><ul>{links}</ul></aside>'
 
@@ -154,6 +146,18 @@ class Renderer:
                 f'placeholder="Search {html.escape(site.title)}"><button>Search</button></form>')
 
     # ---- pages ----------------------------------------------------------
+    def random_page(self, host: str, target: str) -> str:
+        """A fresh page every call: a new random seed each time, so a bot that
+        requests the same URL never sees the same page twice."""
+        token = os.urandom(8).hex()
+        site = Site(self.catalog.lookup(host).host,
+                    self.catalog.lookup(host).title, self.catalog.lookup(host).category, False, False)
+        rng = random.Random(token)
+        parts = urlsplit(target)
+        heading = self._headline(rng, site.category)
+        main = self._home(rng, site) if (parts.path or "/") == "/" else self._item(rng, site)
+        return self._shell(site, heading, main + self._around(rng, site), parts.path or "/")
+
     def page(self, host: str, target: str) -> tuple[str, str]:
         """Return (html, kind) for a request target such as /a/x?y=1."""
         site = self.catalog.lookup(host)
@@ -189,14 +193,14 @@ class Renderer:
         if cat == "corporate":
             href, title = self._item_href(rng, cat)
             return (f'<div class="hero">{self._img(rng, site, 960, 320)}<h2>{html.escape(self._headline(rng, cat))}</h2>'
-                    f'<p>{self._paragraph(rng, cat)}</p><a class="button" href="{href}">Learn more</a></div>'
+                    f'<p>{self._paragraph(rng, cat)}</p><a class="button" href="{html.escape(href, True)}">Learn more</a></div>'
                     + self._cards(rng, site, 6))
         if cat in ("shop", "video", "social"):
             return self._search_form(site) + self._cards(rng, site, rng.randint(9, 15), price=cat == "shop", video=cat == "video")
         if cat in ("forum", "docs", "reference"):
             return self._search_form(site) + f"<p>{self._paragraph(rng, cat)}</p>" + self._list(rng, site, rng.randint(10, 16))
         href, title = self._item_href(rng, cat)
-        lead = (f'<div class="hero"><a href="{href}">{self._img(rng, site, 960, 400)}<h2>{html.escape(title)}</h2></a>'
+        lead = (f'<div class="hero"><a href="{html.escape(href, True)}">{self._img(rng, site, 960, 400)}<h2>{html.escape(title)}</h2></a>'
                 f"<p>{self._paragraph(rng, cat)}</p></div>")
         return lead + self._cards(rng, site, rng.randint(6, 12))
 
@@ -213,7 +217,7 @@ class Renderer:
             text = self._paragraph(rng, cat)
             if rng.random() < 0.5:
                 href, title = self._cross(rng, site) if rng.random() < 0.4 else self._item_href(rng, cat)
-                text += f' <a href="{href}">{html.escape(title)}</a>.'
+                text += f' <a href="{html.escape(href, True)}">{html.escape(title)}</a>.'
             body.append(f"<p>{text}</p>")
         related = "<h2>Related</h2>" + self._cards(rng, site, rng.randint(3, 6), price=cat == "shop", video=cat == "video")
         return '<div class="article">' + "".join(body) + "</div>" + related

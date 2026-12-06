@@ -1,0 +1,15 @@
+# Fill in the addresses OpenTofu printed, then:
+#   ansible-playbook -i inventory.ini site.yml
+[service]
+hollownet-service ansible_host=10.9.0.2
+
+[edge]
+hollownet-edge ansible_host=10.9.1.1
+
+[clients]
+hollownet-client-linux ansible_host=CLIENT_DHCP_IP
+
+[all:vars]
+ansible_user=lab
+ansible_python_interpreter=/usr/bin/python3
+service_ip=10.9.0.2

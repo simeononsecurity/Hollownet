@@ -1,0 +1,3 @@
+# The lab playbook uses only ansible.builtin modules, so no extra collections
+# are required. This file is a placeholder for collections you add to the lab.
+collections: []

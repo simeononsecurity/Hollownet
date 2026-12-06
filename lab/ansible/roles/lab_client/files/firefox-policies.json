@@ -1,0 +1,8 @@
+{
+  "policies": {
+    "Certificates": { "ImportEnterpriseRoots": true },
+    "DNSOverHTTPS": { "Enabled": false, "Locked": true },
+    "DisableAppUpdate": true,
+    "CaptivePortal": false
+  }
+}

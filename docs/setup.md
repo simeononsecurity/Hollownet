@@ -45,7 +45,7 @@ curl http://127.0.0.1/_hn/health
 
 - The first start creates the certificate authority in the `hollownet_state` volume.
 - Fetch the root certificate for clients and for `audit`: `curl -o root.crt http://127.0.0.1/_hn/root.crt`
-- Mirrored packs go in `packs/` beside the repository. The container reads them as user 10001, so keep them world-readable.
+- Mirrored packs go in `packs/` and custom pages in `custom/`, both beside the repository and mounted read-only. The container reads them as user 10001, so keep them world-readable.
 - The container runs unprivileged, with a read-only file system and no extra capabilities.
 - `HOLLOWNET_SEED` changes every generated page.
 - The image is built on your machine and never pushed.
@@ -96,6 +96,18 @@ rsync -a packs/ service-host:/var/lib/hollownet/packs/
 The service picks up new packs within five seconds. A rerun of `crawl` skips sites that already have a pack, so a stopped crawl resumes where it left off.
 
 Planning numbers from test runs, to be replaced by your own: about 7 seconds and 0.3 to 1.3 MB per page with media off. Use `--max-total-gb` to hold the total.
+
+## Custom pages and payloads
+
+Place operator-supplied content under the `custom/` folder beside the service (or `--custom <dir>`). A file at `custom/<host>/<path>` serves at that URL. `custom/routes.json` sets content type, status, a download prompt, and headers. The overlay reloads within five seconds. See the README for the format. Use it only inside the isolated lab.
+
+## Random pages for bots
+
+Serve a fresh random page on every request to a chosen host with `--random-host NAME`, or by listing names in `<custom>/random-hosts.txt`. A leading dot matches a subtree. See the README. Useful when a bot must keep seeing new pages.
+
+## Routed topology and full lab
+
+For the routed topology with BGP, and the OpenTofu, Packer, and Ansible lab build, see [../lab/README.md](../lab/README.md).
 
 ## Address plan (optional)
 

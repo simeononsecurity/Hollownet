@@ -18,7 +18,18 @@ NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
-ReadWritePaths=/var/lib/hollownet
+ReadWritePaths=/var/lib/hollownet/pki
+ReadOnlyPaths=/var/lib/hollownet/packs
+UMask=0077
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+SystemCallFilter=@system-service
+TasksMax=2048
+MemoryMax=2G
 
 [Install]
 WantedBy=multi-user.target

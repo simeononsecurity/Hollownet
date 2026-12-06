@@ -1,0 +1,51 @@
+# The edge router gives clients an address, DNS (the Hollownet service), and a
+# default route into the simulated internet. With the routed topology it also
+# runs FRR and speaks BGP; without it, it simply forwards to the service.
+- name: Install routing and DHCP
+  apt:
+    name: [frr, isc-dhcp-server, iptables]
+    update_cache: true
+
+- name: Enable IP forwarding
+  copy:
+    content: "net.ipv4.ip_forward = 1\n"
+    dest: /etc/sysctl.d/99-hollownet.conf
+  notify: reload sysctl
+
+- name: Configure the DHCP server
+  template:
+    src: dhcpd.conf.j2
+    dest: /etc/dhcp/dhcpd.conf
+  notify: restart dhcpd
+
+- name: Point DHCP at the client interface
+  lineinfile:
+    path: /etc/default/isc-dhcp-server
+    regexp: "^INTERFACESv4="
+    line: 'INTERFACESv4="{{ client_interface }}"'
+  notify: restart dhcpd
+
+- name: Install the FRR configuration for this router
+  copy:
+    src: "{{ frr_config_dir }}/{{ inventory_hostname_short | default('edge') }}/frr.conf"
+    dest: /etc/frr/frr.conf
+  when: frr_config_dir is defined
+  notify: restart frr
+
+- name: Enable bgpd
+  copy:
+    content: "bgpd=yes\nzebra=yes\n"
+    dest: /etc/frr/daemons
+  when: frr_config_dir is defined
+  notify: restart frr
+
+- name: Route clients to the service when no routed topology is used
+  command: ip route replace {{ service_networks | default(['0.0.0.0/0']) | join(' ') }} via {{ service_ip }}
+  when: frr_config_dir is not defined
+  changed_when: false
+
+- name: Start DHCP
+  systemd:
+    name: isc-dhcp-server
+    enabled: true
+    state: started

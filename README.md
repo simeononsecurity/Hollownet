@@ -32,17 +32,21 @@ Hollownet runs standalone or in a container. It pairs with desktop activity simu
 
 - **Every name resolves.** A built-in DNS responder answers any name with the service address, or with a stable per-site address from an address plan.
 - **Every site has its own certificate.** One key pair and certificate per site, issued on first use from a certificate authority unique to your deployment. No shared wildcard.
-- **Generated sites.** 70 real-world names and 40 invented ones ship in the catalog, each with a site type: news, shop, search, video, social, reference, docs, corporate, forum. Any other name gets a generated site too.
+- **Generated sites.** 70 real-world names and 40 invented ones ship in the catalog, each with a site type: news, shop, search, video, social, reference, docs, corporate, forum, blog, wiki, gov, and education. Each type has its own layout, from a wiki article with an infobox and references to a blog with bylines and comments. Any other name gets a generated site too.
 - **Mirrored sites.** The crawler follows every same-site link a set number of clicks deep in a headless browser and saves a pack: static page snapshots plus images, styles, fonts, and optional video at their original URLs.
 - **No dead ends.** Every page links onward. An unmirrored URL of a mirrored site lands on a mirrored page of the same site. A page with too few links gains a related-links block.
 - **Stable.** The same URL always shows the same page. Change `--seed` for a different web.
 - **HTTP/2 and HTTP/3** through an optional Caddy front that issues per-host certificates under the same lab authority.
 - **Connectivity checks.** Windows NCSI, Chrome/Android, Firefox, Apple, and Ubuntu probes answer the way the real endpoints do, so lab clients report a normal connection and show no captive-portal popup.
-- **Per-site latency.** An optional stable delay per host (`--min-latency-ms`/`--max-latency-ms`) so flows differ on the wire.
+- **Per-site latency.** An optional stable delay per host (`--min-latency-ms`/`--max-latency-ms`, or a named `--latency-profile` such as broadband, mobile, or satellite) so flows differ on the wire. Add `--latency-jitter-ms` to vary each response, or `--latency-vary` to give each site its own profile.
 - **Custom pages and files.** Drop an operator-supplied page, download, or red-team payload at any URL. Served verbatim at the highest priority. See [custom pages](#custom-pages).
 - **Routed topology.** Generate FRR routers with eBGP and simulated public address space from an address plan, so a bot's traffic crosses several hops and autonomous systems.
 - **Lab build.** OpenTofu, Packer, and Ansible stand up an isolated lab on Proxmox VE.
 - **Checks itself.** `audit` crawls the service and fails on any dead end, bad asset, or certificate error.
+
+A tour across the site types, each a generated page with its own layout and working in-site links:
+
+![A browser touring generated wiki, blog, gov, education, news, shop, video, and social sites](docs/media/internet.gif)
 
 ![Quick start in a terminal: create the authority, start the service, fetch two sites, compare certificates, audit](docs/media/quickstart.gif)
 
@@ -347,8 +351,6 @@ Dependabot updates Python packages, actions, and container images weekly. Action
 ## Roadmap
 
 - End-to-end test of the routed topology on hardware.
-- Connectivity-check endpoints and per-site latency profiles.
-- A richer set of site templates.
 
 ## Names and trademarks
 

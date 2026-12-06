@@ -89,7 +89,8 @@ def main() -> int:
 
     with sync_playwright() as play:
         browser = play.chromium.launch(executable_path=args.chrome,
-                                       args=[f"--host-resolver-rules=MAP * {args.service}", "--no-proxy-server"])
+                                       args=[f"--host-resolver-rules=MAP * {args.service}", "--no-proxy-server",
+                                             "--no-sandbox"])
         page = browser.new_context(viewport={"width": 1320, "height": 810},
                                    ignore_https_errors=args.insecure).new_page()
 

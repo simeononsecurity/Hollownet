@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import __version__
 from .catalog import Catalog
 from .connectivity import check as connectivity_check
+from .control import ControlRouter, ControlStore
 from .custom import CustomStore
 from .latency import delay_ms as _delay_ms
 from .packs import PackStore, key_of, stub_for
@@ -24,6 +25,7 @@ from .render import JS, Renderer, css, svg
 HANDSHAKE_TIMEOUT = 10
 IDLE_TIMEOUT = 30
 MAX_BODY = 1 << 20
+CONTROL_MAX_BODY = (16 << 20) + (1 << 20)  # a payload plus its multipart envelope
 MAX_CONTEXTS = 2048      # TLS contexts kept in memory
 MAX_CONNECTIONS = 512    # per listener; further clients are dropped at accept
 
@@ -174,19 +176,30 @@ class Handler(BaseHTTPRequestHandler):
         self.do_GET()
 
     def do_POST(self):
-        # Forms accept nothing and store nothing. Drain a bounded body, then show a page.
+        app = self.server.app
         raw = self.headers.get("Content-Length") or "0"
         if not raw.isdigit() or len(raw) > 12:
             self.close_connection = True
             return self._send(400, b"", "text/plain", kind="bad-request")
-        left = min(int(raw), MAX_BODY)
-        if int(raw) > MAX_BODY:
+        host = self._host()
+        control = app.control_router is not None and host == app.control_host
+        cap = CONTROL_MAX_BODY if control else MAX_BODY
+        if int(raw) > cap:
             self.close_connection = True  # the rest is never read
+        left = min(int(raw), cap)
+        buf = bytearray()
         while left > 0:
             chunk = self.rfile.read(min(left, 65536))
             if not chunk:
                 break
+            buf += chunk
             left -= len(chunk)
+        if control:
+            # The control host accepts forms: cert requests, DNS records, payloads.
+            where = app.control_router.handle_post(urlsplit(self.path).path,
+                                                   self.headers.get("Content-Type", ""), bytes(buf))
+            return self._send(303, b"", "text/html; charset=utf-8", {"Location": where}, "control")
+        # Every other host accepts nothing and stores nothing: just redirect back.
         self._send(303, b"", "text/html; charset=utf-8", {"Location": urlsplit(self.path).path or "/"}, "post")
 
     def _latency(self, host: str) -> None:
@@ -219,6 +232,23 @@ class Handler(BaseHTTPRequestHandler):
             starts += [{"url": f"https://{n}{app.renderer.port}/", "title": n, "category": "random", "real": False}
                        for n in sorted(app.random_hosts.names) if not n.startswith(".")]
             return self._send(200, json.dumps(starts).encode(), "application/json", kind="catalog")
+        if app.control is not None and path.startswith("/_hn/dl/"):
+            # A payload link, reachable on any host so a crawling bot picks it up.
+            got = app.control.payload_bytes(path[len("/_hn/dl/"):])
+            if not got:
+                return self._send(404, b"not found", "text/plain", kind="payload")
+            body, ctype = got
+            fname = path.rsplit("/", 1)[-1]
+            return self._send(200, body, ctype,
+                              {"Content-Disposition": f'attachment; filename="{fname}"',
+                               "Cache-Control": "no-store"}, "payload")
+        if app.control_router is not None and host == app.control_host:
+            # The control panel owns this host. Serve it over HTTP or HTTPS alike.
+            result = app.control_router.handle_get(path, {k: v[0] for k, v in parse_qs(parts.query).items()})
+            if result is not None:
+                status, body, ctype, extra = result
+                return self._send(status, body, ctype, extra, "control")
+            return self._send(303, b"", "text/html", {"Location": "/"}, "control")
         probe = connectivity_check(host, path)
         if probe:
             # OS and browser connectivity checks, mostly plain HTTP: answer before any redirect.
@@ -343,7 +373,8 @@ class App:
                  packs_dir: Path | None = None, proxy_port: int | None = None,
                  custom_dir: Path | None = None, random_hosts: list[str] | None = None,
                  min_latency_ms: int = 0, max_latency_ms: int = 0,
-                 latency_jitter_ms: int = 0, latency_vary: bool = False):
+                 latency_jitter_ms: int = 0, latency_vary: bool = False,
+                 control_host: str | None = None, control_dir: Path | None = None):
         pki_dir = Path(pki_dir)
         self.catalog = Catalog(seed)
         self.default_host = "localhost"
@@ -368,6 +399,14 @@ class App:
         # via <custom>/random-hosts.txt, plus any names passed on the command line.
         self.random_hosts = RandomHosts(random_hosts, (custom_dir / "random-hosts.txt") if custom_dir else None)
         self.renderer = Renderer(self.catalog, self.public_https_port, self.packs)
+        # The in-environment control panel. Off unless a control host is set.
+        self.control_host = control_host.strip(".").lower() if control_host else None
+        self.control = None
+        self.control_router = None
+        if self.control_host and control_dir is not None:
+            self.control = ControlStore(Path(control_dir), self.leaves.issuer, self.default_host)
+            self.control_router = ControlRouter(self.control, self.control_host, self.renderer.port)
+            self.renderer.control = self.control
         self._threads: list[threading.Thread] = []
 
     def _servers(self):

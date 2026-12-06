@@ -14,6 +14,7 @@ import socket
 import socketserver
 import struct
 import threading
+import time
 from pathlib import Path
 
 from .pki import site_of
@@ -23,7 +24,8 @@ TTL = 300
 
 
 class Resolver:
-    def __init__(self, answer_ip: str, plan: Path | None = None, seed: str = "hollownet"):
+    def __init__(self, answer_ip: str, plan: Path | None = None, seed: str = "hollownet",
+                 control_dns: Path | None = None):
         self.answer = ipaddress.ip_address(answer_ip)
         self.seed = seed
         self.pools: list[ipaddress.IPv4Network] = []
@@ -32,12 +34,42 @@ class Resolver:
             data = json.loads(Path(plan).read_text())
             self.pools = [ipaddress.ip_network(p) for p in data.get("pools", [])]
             self.pinned = {k.lower(): ipaddress.ip_address(v) for k, v in data.get("hosts", {}).items()}
+        # Records set at runtime from the control panel, reread from disk on change.
+        self.control_dns = Path(control_dns) if control_dns else None
+        self._control: dict[str, ipaddress.IPv4Address] = {}
+        self._control_stamp = None
+        self._control_checked = 0.0
 
     # Windows NCSI checks this exact answer; a different one triggers the probe to fail.
     CONNECTIVITY_PINS = {"dns.msftncsi.com": ipaddress.ip_address("131.107.255.255")}
 
+    def _control_pins(self) -> dict:
+        if not self.control_dns:
+            return {}
+        now = time.monotonic()
+        if now - self._control_checked < 3:
+            return self._control
+        self._control_checked = now
+        try:
+            stamp = self.control_dns.stat().st_mtime_ns
+        except OSError:
+            self._control, self._control_stamp = {}, None
+            return self._control
+        if stamp == self._control_stamp:
+            return self._control
+        self._control_stamp = stamp
+        try:
+            raw = json.loads(self.control_dns.read_text())
+            self._control = {k.lower(): ipaddress.ip_address(v) for k, v in raw.items()}
+        except (OSError, ValueError):
+            self._control = {}
+        return self._control
+
     def address(self, name: str):
         name = name.strip(".").lower()
+        control = self._control_pins()
+        if name in control:
+            return control[name]
         if name in self.pinned:
             return self.pinned[name]
         if name in self.CONNECTIVITY_PINS:

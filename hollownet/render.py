@@ -70,6 +70,9 @@ class Renderer:
         self.seed = catalog.seed
         # Absolute links carry the port only when clients do not use 443.
         self.port = "" if https_port == 443 else f":{https_port}"
+        # Set by the server when the control panel hosts payloads, so links to
+        # them appear on generated pages at the rate each payload sets.
+        self.control = None
 
     # ---- text -----------------------------------------------------------
     def _headline(self, rng: random.Random, category: str) -> str:
@@ -297,12 +300,23 @@ class Renderer:
             for h, t in (self._item_href(rng, "gov") for _ in range(rng.randint(5, 8))))
         return notice + f'<h2>Services</h2><ul class="services">{services}</ul>'
 
+    def _payloads(self) -> str:
+        if self.control is None:
+            return ""
+        links = self.control.page_links(random.Random())
+        if not links:
+            return ""
+        items = "".join(f'<a class="dl" href="{html.escape(h, True)}">{html.escape(t)}</a>'
+                        for h, t in links)
+        return f'<aside class="downloads">{items}</aside>'
+
     def _shell(self, site: Site, heading: str, main: str, path: str) -> str:
         hue = _digest(self.seed, site.host, "hue") % 360
         nav = "".join(f'<a href="/s/{_slug(s)}">{s}</a>' for s in SECTIONS[site.category])
         foot = "".join(f'<a href="/s/{_slug(s)}">{s}</a>' for s in FOOTER)
         title = html.escape(site.title)
         head = html.escape(heading)
+        main += self._payloads()
         return (
             "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
@@ -340,6 +354,7 @@ a{{color:var(--a)}}img{{max-width:100%;height:auto;border-radius:8px;display:blo
 .results{{padding-left:20px}}.results li{{margin-bottom:16px}}.results p{{margin:4px 0 0}}
 .article{{background:var(--panel);border-radius:12px;padding:24px;max-width:780px}}
 aside{{margin-top:32px;padding:16px 20px;border-left:4px solid var(--a2);background:var(--panel)}}aside h2{{margin-top:0;font-size:18px}}
+.downloads{{display:flex;flex-wrap:wrap;gap:8px 18px}}.downloads .dl{{font-size:14px;text-decoration:none}}.downloads .dl::before{{content:"\\2193 ";color:var(--a2)}}
 footer{{padding:24px;text-align:center;font-size:13px;color:#7a7d85}}footer nav a{{margin:0 8px}}
 .post{{background:var(--panel);border-radius:10px;padding:18px 20px;margin-bottom:18px}}.post h2{{margin:0 0 4px}}
 .byline{{color:#7a7d85;font-size:13px;margin:0 0 10px}}.more{{font-weight:600}}

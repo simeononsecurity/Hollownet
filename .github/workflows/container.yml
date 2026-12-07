@@ -53,6 +53,7 @@ jobs:
         # The runner's systemd-resolved holds port 53, which the container publishes.
         run: |
           sudo systemctl stop systemd-resolved || true
+          sudo fuser -k 53/tcp 53/udp 2>/dev/null || true
           sudo rm -f /etc/resolv.conf
           echo "nameserver 1.1.1.1" | sudo tee /etc/resolv.conf
       - name: Smoke test, direct mode

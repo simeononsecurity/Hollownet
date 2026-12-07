@@ -26,6 +26,11 @@ HANDSHAKE_TIMEOUT = 10
 IDLE_TIMEOUT = 30
 MAX_BODY = 1 << 20
 CONTROL_MAX_BODY = (16 << 20) + (1 << 20)  # a payload plus its multipart envelope
+
+
+def _header_safe(value: str) -> str:
+    """Drop CR and LF so a reflected or derived value can never split the response."""
+    return value.replace("\r", "").replace("\n", "")
 MAX_CONTEXTS = 2048      # TLS contexts kept in memory
 MAX_CONNECTIONS = 512    # per listener; further clients are dropped at accept
 
@@ -157,12 +162,12 @@ class Handler(BaseHTTPRequestHandler):
         if kind in ("mirror-asset", "stub", "img", "css", "js"):
             # Fonts and styles load across hosts. Answer the way a public asset host does.
             origin = self.headers.get("Origin")
-            self.send_header("Access-Control-Allow-Origin", origin or "*")
+            self.send_header("Access-Control-Allow-Origin", _header_safe(origin) if origin else "*")
             if origin:
                 self.send_header("Access-Control-Allow-Credentials", "true")
                 self.send_header("Vary", "Origin")
         for name, value in (extra or {}).items():
-            self.send_header(name, value)
+            self.send_header(name, _header_safe(str(value)))
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)

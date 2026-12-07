@@ -118,6 +118,7 @@ class ServiceRegressions(unittest.TestCase):
         cls.app.start()
         cls.root = str(root / "pki" / "root" / "root.crt")
         cls.ctx = ssl.create_default_context(cafile=cls.root)
+        cls.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     @classmethod
     def tearDownClass(cls):
@@ -209,6 +210,7 @@ class SecurityReviewRegressions(unittest.TestCase):
                       packs_dir=cls.root / "packs")
         cls.app.start()
         cls.ctx = ssl.create_default_context(cafile=str(cls.root / "pki" / "root" / "root.crt"))
+        cls.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     @classmethod
     def tearDownClass(cls):
@@ -352,6 +354,7 @@ class SecurityReviewRegressions(unittest.TestCase):
         app.start()
         try:
             ctx = ssl.create_default_context(cafile=str(self.root / "pki" / "root" / "root.crt"))
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
             def get(host):
                 sock = ctx.wrap_socket(socket.create_connection(("127.0.0.1", app.https_port)), server_hostname=host)

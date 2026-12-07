@@ -46,6 +46,7 @@ class Mirror(unittest.TestCase):
         cls.app = App(root / "pki", bind="127.0.0.1", http_port=0, https_port=0, access_log=None, packs_dir=cls.packs)
         cls.app.start()
         cls.ctx = ssl.create_default_context(cafile=str(root / "pki" / "root" / "root.crt"))
+        cls.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     @classmethod
     def tearDownClass(cls):

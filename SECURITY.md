@@ -1,11 +1,15 @@
-# Security
+# Security policy
 
-Hollownet answers for every domain name and issues a trusted-looking certificate for each one. Run it only on an isolated lab network.
+## Reporting a vulnerability
 
-- Never install a Hollownet root certificate on a machine you use on the real internet. Anyone holding the matching keys could impersonate any site to that machine.
-- Each deployment creates its own certificate authority. Keys live under `state/pki/` and never belong in a repository.
-- Move `state/pki/root/root.key` off the service host after `pki init`. The service needs only the issuing key.
-- Forms accept nothing and store nothing. Request bodies are discarded.
-- Mirrored site packs hold third-party content. Keep them out of any public repository.
+Report security issues through GitHub private vulnerability reporting on this repository: open the Security tab, choose "Report a vulnerability," and submit the details. Do not open a public issue for a security report.
 
-Report a vulnerability through the repository's private security advisory form. Do not open a public issue for a vulnerability.
+Include the version or commit, the affected component, the steps to reproduce, and the impact you observed. You will get an acknowledgment within a few days.
+
+## Scope
+
+Hollownet runs inside isolated lab networks. It generates and serves traffic for bots and test tools and is not built to face the public internet. The in-environment control panel accepts and stores input and is for isolated labs only. Reports that assume a public deployment are out of scope.
+
+## Supported versions
+
+The latest release on the main branch receives fixes. Older tags do not.

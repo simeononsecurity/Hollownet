@@ -49,6 +49,12 @@ jobs:
         with:
           sarif_file: trivy-image.sarif
           category: trivy-image
+      - name: Free host port 53 for the DNS container
+        # The runner's systemd-resolved holds port 53, which the container publishes.
+        run: |
+          sudo systemctl stop systemd-resolved || true
+          sudo rm -f /etc/resolv.conf
+          echo "nameserver 1.1.1.1" | sudo tee /etc/resolv.conf
       - name: Smoke test, direct mode
         run: |
           docker compose -f deploy/compose.yaml up -d

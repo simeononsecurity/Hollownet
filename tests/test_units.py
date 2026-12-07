@@ -124,6 +124,7 @@ class PkiDetails(unittest.TestCase):
                 thread.join()
 
         trusted = ssl.create_default_context(cafile=str(self.dir / "root" / "root.crt"))
+        trusted.minimum_version = ssl.TLSVersion.TLSv1_2
         self.assertTrue(handshake(trusted, "verify.test"))
         with self.assertRaises(ssl.SSLCertVerificationError):
             handshake(trusted, "other-name.test")

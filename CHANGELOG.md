@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.1
+
+- Container image hardened to zero known vulnerabilities: the base image is pinned by digest and its OS packages are patched, and pip is dropped from the runtime image, which clears the openssl, zstd, shadow, urllib3, msgpack, and setuptools alerts.
+- Response headers derived from request input have CR and LF stripped, closing the HTTP response-splitting findings.
+- TLS client and test contexts set a minimum version of TLS 1.2, and a redirect test checks the parsed host, clearing the remaining code-scanning findings.
+- Supply-chain posture: the image publish workflow uses least-privilege job permissions, and the repository ships a SECURITY.md.
+
 ## 1.0.0
 
 - First stable release. Hollownet serves a self-contained fake internet for isolated bot and malware labs: generated HTTPS sites with per-site certificates from a built-in authority, DNS for every name, operating-system connectivity checks, mirrored site packs, a routed lab under `lab/`, and an in-environment control panel for self-service certificates, DNS records, and payloads.

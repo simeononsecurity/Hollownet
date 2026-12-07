@@ -55,6 +55,7 @@ def fetch(server: str, port: int, context: ssl.SSLContext, url: str, with_locati
 def audit(server: str, port: int, root_ca: str, start: list[str], max_pages: int = 300,
           min_links: int = 5, check_assets: bool = True) -> dict:
     context = ssl.create_default_context(cafile=root_ca)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
     queue, seen, problems = deque(start), set(start), []
     serial_by_site: dict[str, str] = {}
     assets_seen: set[str] = set()

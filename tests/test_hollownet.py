@@ -3,6 +3,7 @@ import ssl
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from hollownet import pki
 from hollownet.audit import audit, fetch
@@ -86,6 +87,7 @@ class Service(unittest.TestCase):
         cls.app.start()
         cls.root = str(cls.pki_dir / "root" / "root.crt")
         cls.ctx = ssl.create_default_context(cafile=cls.root)
+        cls.ctx.minimum_version = ssl.TLSVersion.TLSv1_2
 
     @classmethod
     def tearDownClass(cls):
@@ -129,7 +131,8 @@ class Service(unittest.TestCase):
         response = conn.getresponse()
         response.read()
         self.assertEqual(response.status, 301)
-        self.assertTrue(response.getheader("Location").startswith("https://cnn.com"))
+        _loc = urlsplit(response.getheader("Location"))
+        self.assertEqual((_loc.scheme, _loc.hostname, _loc.path), ("https", "cnn.com", "/story"))
         conn.request("GET", "/_hn/root.crt", headers={"Host": "cnn.com"})
         response = conn.getresponse()
         self.assertEqual(response.status, 200)

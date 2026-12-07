@@ -110,7 +110,9 @@ class Service(unittest.TestCase):
 
     def test_untrusted_client_rejects(self):
         with self.assertRaises(ssl.SSLError):
-            fetch("127.0.0.1", self.app.https_port, ssl.create_default_context(), "https://google.com/")
+            untrusted = ssl.create_default_context()
+            untrusted.minimum_version = ssl.TLSVersion.TLSv1_2
+            fetch("127.0.0.1", self.app.https_port, untrusted, "https://google.com/")
 
     def test_new_subdomain_joins_site_certificate(self):
         fetch("127.0.0.1", self.app.https_port, self.ctx, "https://shop.example.org/")

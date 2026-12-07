@@ -7,7 +7,7 @@ import ssl
 import sys
 import threading
 import time
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -31,6 +31,33 @@ CONTROL_MAX_BODY = (16 << 20) + (1 << 20)  # a payload plus its multipart envelo
 def _header_safe(value: str) -> str:
     """Drop CR and LF so a reflected or derived value can never split the response."""
     return value.replace("\r", "").replace("\n", "")
+
+
+class Metrics:
+    """Running counts of what the service served, for watching a bot run."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self.requests = 0
+        self.sites: Counter = Counter()
+        self.payloads: Counter = Counter()
+
+    def request(self) -> None:
+        with self._lock:
+            self.requests += 1
+
+    def site(self, host: str) -> None:
+        with self._lock:
+            self.sites[host] += 1
+
+    def payload(self, name: str) -> None:
+        with self._lock:
+            self.payloads[name] += 1
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {"requests": self.requests, "sites": dict(self.sites.most_common()),
+                    "payloads": dict(self.payloads.most_common())}
 MAX_CONTEXTS = 2048      # TLS contexts kept in memory
 MAX_CONNECTIONS = 512    # per listener; further clients are dropped at accept
 
@@ -202,7 +229,8 @@ class Handler(BaseHTTPRequestHandler):
         if control:
             # The control host accepts forms: cert requests, DNS records, payloads.
             where = app.control_router.handle_post(urlsplit(self.path).path,
-                                                   self.headers.get("Content-Type", ""), bytes(buf))
+                                                   self.headers.get("Content-Type", ""), bytes(buf),
+                                                   self.headers.get("Cookie", ""), self.client_address[0])
             return self._send(303, b"", "text/html; charset=utf-8", {"Location": where}, "control")
         # Every other host accepts nothing and stores nothing: just redirect back.
         self._send(303, b"", "text/html; charset=utf-8", {"Location": urlsplit(self.path).path or "/"}, "post")
@@ -223,6 +251,7 @@ class Handler(BaseHTTPRequestHandler):
         host = self._host()
         parts = urlsplit(self.path)
         path = parts.path
+        app.metrics.request()
         if path == "/_hn/root.crt":
             return self._send(200, app.root_pem, "application/x-x509-ca-cert",
                               {"Content-Disposition": 'attachment; filename="hollownet-root.crt"'}, "root")
@@ -232,6 +261,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200 if valid_host(name) else 403, b"", "text/plain", kind="ask")
         if path == "/_hn/health":
             return self._send(200, json.dumps({"ok": True, "version": __version__}).encode(), "application/json", kind="health")
+        if path == "/_hn/metrics":
+            return self._send(200, json.dumps(app.metrics.snapshot()).encode(), "application/json",
+                              {"Cache-Control": "no-store"}, "metrics")
         if path == "/_hn/catalog.json":
             starts = app.catalog.export(app.renderer.port) + app.packs.start_urls() + app.custom.start_urls()
             starts += [{"url": f"https://{n}{app.renderer.port}/", "title": n, "category": "random", "real": False}
@@ -244,12 +276,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"not found", "text/plain", kind="payload")
             body, ctype = got
             fname = path.rsplit("/", 1)[-1]
+            app.metrics.payload(fname)
             return self._send(200, body, ctype,
                               {"Content-Disposition": f'attachment; filename="{fname}"',
                                "Cache-Control": "no-store"}, "payload")
         if app.control_router is not None and host == app.control_host:
             # The control panel owns this host. Serve it over HTTP or HTTPS alike.
-            result = app.control_router.handle_get(path, {k: v[0] for k, v in parse_qs(parts.query).items()})
+            result = app.control_router.handle_get(path, {k: v[0] for k, v in parse_qs(parts.query).items()},
+                                                   self.headers.get("Cookie", ""), self.client_address[0])
             if result is not None:
                 status, body, ctype, extra = result
                 return self._send(status, body, ctype, extra, "control")
@@ -261,6 +295,9 @@ class Handler(BaseHTTPRequestHandler):
         if not self.server.tls and not self.server.trusted and app.redirect_http:
             port = "" if app.public_https_port == 443 else f":{app.public_https_port}"
             return self._send(301, b"", "text/html", {"Location": f"https://{host}{port}{self.path}"}, "redirect")
+        if not path.startswith("/_hn/") and path != "/favicon.ico":
+            # A page view on a site, as opposed to an asset or a utility endpoint.
+            app.metrics.site(host)
         cache = {"Cache-Control": "public, max-age=3600"}
         if path == "/_hn/site.css":
             query = parse_qs(parts.query)
@@ -379,9 +416,11 @@ class App:
                  custom_dir: Path | None = None, random_hosts: list[str] | None = None,
                  min_latency_ms: int = 0, max_latency_ms: int = 0,
                  latency_jitter_ms: int = 0, latency_vary: bool = False,
-                 control_host: str | None = None, control_dir: Path | None = None):
+                 control_host: str | None = None, control_dir: Path | None = None,
+                 control_token: str | None = None):
         pki_dir = Path(pki_dir)
         self.catalog = Catalog(seed)
+        self.metrics = Metrics()
         self.default_host = "localhost"
         self.leaves = LeafStore(Issuer(pki_dir), self.default_host)
         self.root_pem = (pki_dir / "root" / "root.crt").read_bytes()
@@ -410,7 +449,8 @@ class App:
         self.control_router = None
         if self.control_host and control_dir is not None:
             self.control = ControlStore(Path(control_dir), self.leaves.issuer, self.default_host)
-            self.control_router = ControlRouter(self.control, self.control_host, self.renderer.port)
+            self.control_router = ControlRouter(self.control, self.control_host, self.renderer.port,
+                                                token=control_token)
             self.renderer.control = self.control
         self._threads: list[threading.Thread] = []
 

@@ -290,6 +290,18 @@ hollownet serve --state state --control-host hollownet.net
 
 The panel accepts input and stores it, unlike the rest of the service. Run it only on isolated lab networks. Anyone who reaches the page can issue certificates, set DNS, and host payloads.
 
+Set `--control-token TOKEN` to require a token for the panel, certificate downloads, and every change. Enter it once on the prompt page and a cookie carries it after that. Reading a payload from `/_hn/dl/<name>` stays open, so a token does not stop a crawling bot from picking payloads up. Every control action, and every denied attempt, is written to `<state>/control/audit.log` as one JSON line with a UTC timestamp, the action, the target, and the client address. The panel shows the most recent actions.
+
+```sh
+hollownet serve --state state --control-host hollownet.net --control-token "$(openssl rand -hex 16)"
+```
+
+`GET /_hn/metrics` on the control host returns JSON counts for a run: total requests served, page views per site, and downloads per payload.
+
+```json
+{"requests": 1842, "sites": {"harborline-news.com": 320}, "payloads": {"beacon.bin": 7}}
+```
+
 ## Use with a bot driver
 
 `GET http://<service>/_hn/catalog.json` returns every start URL with its title and site type, mirrored sites included:
@@ -316,7 +328,17 @@ Feed those URLs to the driver. From any page, a bot that clicks links keeps find
 
 Every command takes `--help`.
 
-`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--min-latency-ms`, `--max-latency-ms`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--control-host` (control panel host, default hollownet.net), `--no-control` (turn the control panel off), `--quiet`.
+`serve` options: `--state`, `--packs`, `--custom`, `--random-host`, `--min-latency-ms`, `--max-latency-ms`, `--seed`, `--bind`, `--http-port`, `--https-port`, `--dns-port` (-1 turns DNS off), `--answer-ip`, `--address-plan`, `--proxy-port` (plain listener for a TLS proxy in front), `--public-https-port`, `--no-redirect` (serve pages on plain HTTP too), `--control-host` (control panel host, default hollownet.net), `--no-control` (turn the control panel off), `--control-token` (require a token for the panel, certificate downloads, and changes), `--config` (read serve options from a JSON file; command-line flags win), `--quiet`.
+
+A config file keeps a long `serve` command short. Key each option by its long flag name with dashes as underscores:
+
+```json
+{"control_host": "hollownet.net", "control_token": "lab-secret", "dns_port": 53, "min_latency_ms": 20, "max_latency_ms": 90}
+```
+
+```sh
+hollownet serve --state state --config lab.json
+```
 
 Service paths:
 

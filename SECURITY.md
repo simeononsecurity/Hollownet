@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report security issues through GitHub private vulnerability reporting on this repository: open the Security tab, choose "Report a vulnerability," and submit the details. Do not open a public issue for a security report.
+Report security issues through GitHub private vulnerability reporting at https://github.com/simeononsecurity/Hollownet/security/advisories/new, or open the Security tab and choose "Report a vulnerability." Do not open a public issue for a security report.
 
 Include the version or commit, the affected component, the steps to reproduce, and the impact you observed. You will get an acknowledgment within a few days.
 

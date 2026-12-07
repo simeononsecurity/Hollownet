@@ -14,12 +14,14 @@ and payloads/.
 """
 from __future__ import annotations
 
+import hmac
 import html
 import ipaddress
 import json
 import random
 import re
 import threading
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .pki import valid_host
@@ -42,8 +44,33 @@ class ControlStore:
         self.payloads_dir = self.dir / "payloads"
         self.dns_path = self.dir / "dns.json"
         self.meta_path = self.dir / "payloads.json"
+        self.audit_path = self.dir / "audit.log"
         self._lock = threading.Lock()
+        self._audit_lock = threading.Lock()
         self.payloads_dir.mkdir(parents=True, exist_ok=True)
+
+    # ---- audit log ------------------------------------------------------
+    def log(self, action: str, target: str, client: str, ok: bool) -> None:
+        """Append one control action to the audit log as a JSON line."""
+        entry = {"time": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                 "action": action, "target": target, "client": client, "ok": bool(ok)}
+        with self._audit_lock:
+            with self.audit_path.open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(entry) + "\n")
+
+    def recent_audit(self, limit: int = 15) -> list[dict]:
+        """The most recent audit entries, newest first."""
+        try:
+            lines = self.audit_path.read_text(encoding="utf-8").splitlines()
+        except OSError:
+            return []
+        out = []
+        for line in reversed(lines[-limit:]):
+            try:
+                out.append(json.loads(line))
+            except ValueError:
+                continue
+        return out
 
     # ---- DNS records ----------------------------------------------------
     def dns_records(self) -> dict[str, str]:
@@ -159,17 +186,37 @@ class ControlStore:
             return None
 
 
-def panel_html(store: ControlStore, control_host: str, port: str) -> str:
+def prompt_html(control_host: str) -> str:
+    """A small token-entry page, shown when the panel is protected by a token."""
+    return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Hollownet Control</title>
+<style>body{{margin:0;height:100vh;display:grid;place-items:center;font:15px system-ui,sans-serif;
+background:#0d1117;color:#e6edf3}}form{{background:#161b22;border:1px solid #30363d;border-radius:10px;
+padding:24px;display:grid;gap:12px;width:280px}}h1{{margin:0;font-size:18px}}
+input,button{{font:inherit;padding:9px 10px;border-radius:6px;border:1px solid #30363d;background:#0d1117;color:#e6edf3}}
+button{{background:#1f6feb;border-color:#1f6feb;color:#fff;cursor:pointer}}</style></head><body>
+<form method="get" action="/"><h1>Hollownet Control <span style="color:#8b949e;font-weight:400">{html.escape(control_host)}</span></h1>
+<input name="token" type="password" placeholder="control token" autofocus required>
+<button>Enter</button></form></body></html>"""
+
+
+def panel_html(store: ControlStore, control_host: str, port: str, token: str = "") -> str:
     """The control panel page: current state plus the three forms."""
+    tok = f'<input type="hidden" name="token" value="{html.escape(token, True)}">' if token else ""
+    audit_rows = "".join(
+        f'<tr><td>{html.escape(e.get("time", ""))}</td><td>{html.escape(e.get("action", ""))}</td>'
+        f'<td>{html.escape(str(e.get("target", "")))}</td><td>{html.escape(e.get("client", ""))}</td>'
+        f'<td>{"ok" if e.get("ok") else "denied"}</td></tr>'
+        for e in store.recent_audit()) or '<tr><td colspan="5" class="empty">no actions yet</td></tr>'
     dns_rows = "".join(
         f"<tr><td>{html.escape(n)}</td><td>{html.escape(a)}</td>"
-        f'<td><form method="post" action="/dns/delete"><input type="hidden" name="name" value="{html.escape(n, True)}">'
+        f'<td><form method="post" action="/dns/delete"><input type="hidden" name="name" value="{html.escape(n, True)}">{tok}'
         f'<button>remove</button></form></td></tr>'
         for n, a in sorted(store.dns_records().items())) or '<tr><td colspan="3" class="empty">no records yet</td></tr>'
     pay_rows = "".join(
         f'<tr><td><a href="/_hn/dl/{html.escape(n, True)}">{html.escape(n)}</a></td>'
         f'<td>{meta.get("weight", 0)}%</td><td>{meta.get("size", 0):,} B</td>'
-        f'<td><form method="post" action="/payload/delete"><input type="hidden" name="name" value="{html.escape(n, True)}">'
+        f'<td><form method="post" action="/payload/delete"><input type="hidden" name="name" value="{html.escape(n, True)}">{tok}'
         f'<button>remove</button></form></td></tr>'
         for n, meta in sorted(store.payloads().items())) or '<tr><td colspan="4" class="empty">no payloads yet</td></tr>'
     return f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
@@ -200,11 +247,11 @@ set DNS, and host payloads. Do not expose it outside the simulation.</div>
 <section><h2>Certificates</h2>
 <p class="hint">Issue a certificate for any name, signed by this deployment's authority,
 and download the certificate and key to use on your own service in the environment.</p>
-<form class="row" method="post" action="/cert">
+<form class="row" method="post" action="/cert">{tok}
   <input name="host" placeholder="shop.internal.example" size="30" required>
   <button>Issue</button>
 </form>
-<form class="row" method="get" action="/cert/download">
+<form class="row" method="get" action="/cert/download">{tok}
   <input name="host" placeholder="name already issued" size="30" required>
   <button name="which" value="cert">Download certificate</button>
   <button name="which" value="key">Download key</button>
@@ -213,7 +260,7 @@ and download the certificate and key to use on your own service in the environme
 
 <section><h2>DNS records</h2>
 <p class="hint">Point a name at any address in the environment. The responder answers these before anything else.</p>
-<form class="row" method="post" action="/dns">
+<form class="row" method="post" action="/dns">{tok}
   <input name="name" placeholder="intranet.example" size="24" required>
   <input name="address" placeholder="10.9.1.50" size="16" required>
   <button>Add record</button>
@@ -224,13 +271,19 @@ and download the certificate and key to use on your own service in the environme
 <section><h2>Payloads</h2>
 <p class="hint">Upload a file and set how often links to it appear on generated pages.
 A bot browsing the simulation picks it up at roughly that rate.</p>
-<form class="row" method="post" action="/payload" enctype="multipart/form-data">
+<form class="row" method="post" action="/payload" enctype="multipart/form-data">{tok}
   <input name="name" placeholder="update.bin" size="18" required>
   <input type="file" name="file" required>
   <label>likelihood <input type="number" name="weight" min="0" max="100" value="10" style="width:70px"> %</label>
   <button>Upload</button>
 </form>
 <table><tr><th>payload</th><th>link rate</th><th>size</th><th></th></tr>{pay_rows}</table>
+</section>
+
+<section><h2>Recent actions</h2>
+<p class="hint">The audit log of control actions, newest first. The full log is at
+&lt;state&gt;/control/audit.log.</p>
+<table><tr><th>time (UTC)</th><th>action</th><th>target</th><th>client</th><th>result</th></tr>{audit_rows}</table>
 </section>
 </main></body></html>"""
 
@@ -273,36 +326,74 @@ def _boundary(content_type: str) -> str:
     return m.group(1).strip() if m else ""
 
 
-class ControlRouter:
-    """Maps the control host's GET and POST requests onto a ControlStore."""
+def _cookie(cookie_header: str, name: str) -> str:
+    for part in (cookie_header or "").split(";"):
+        key, _, value = part.strip().partition("=")
+        if key == name:
+            return value
+    return ""
 
-    def __init__(self, store: ControlStore, control_host: str, port: str):
+
+class ControlRouter:
+    """Maps the control host's GET and POST requests onto a ControlStore.
+
+    When a token is set, the panel, the certificate download, and every action
+    require it. The token travels as the ?token= query, an hn_control cookie set
+    on first entry, or a hidden form field. Reading a payload is never gated, so
+    bots still pick payloads up.
+    """
+
+    COOKIE = "hn_control"
+
+    def __init__(self, store: ControlStore, control_host: str, port: str, token: str | None = None):
         self.store = store
         self.control_host = control_host
         self.port = port
+        self.token = token or None
 
-    def handle_get(self, path: str, query: dict[str, str]):
+    def _authed(self, presented: str) -> bool:
+        return not self.token or hmac.compare_digest(presented or "", self.token)
+
+    def handle_get(self, path: str, query: dict[str, str], cookie: str = "", client: str = ""):
         """Return (status, body, content_type, extra_headers) or None to fall through."""
+        presented = query.get("token") or _cookie(cookie, self.COOKIE)
         if path in ("", "/"):
-            body = panel_html(self.store, self.control_host, self.port).encode()
-            return 200, body, "text/html; charset=utf-8", {"Cache-Control": "no-store"}
+            if not self._authed(presented):
+                return (200, prompt_html(self.control_host).encode(), "text/html; charset=utf-8",
+                        {"Cache-Control": "no-store"})
+            extra = {"Cache-Control": "no-store"}
+            if self.token and query.get("token"):
+                extra["Set-Cookie"] = f"{self.COOKIE}={self.token}; Path=/; HttpOnly; SameSite=Strict"
+            body = panel_html(self.store, self.control_host, self.port, self.token or "").encode()
+            return 200, body, "text/html; charset=utf-8", extra
         if path == "/cert/download":
+            if not self._authed(presented):
+                return 403, b"forbidden", "text/plain", {}
             which = "key" if query.get("which") == "key" else "cert"
-            text = self.store.cert_text(query.get("host", ""), which)
+            host_q = query.get("host", "")
+            text = self.store.cert_text(host_q, which)
+            self.store.log("cert_download", f"{host_q} {which}", client, text is not None)
             if text is None:
                 return 404, b"no such certificate", "text/plain", {}
-            host = (query.get("host", "") or "host").strip(".").lower()
+            host = (host_q or "host").strip(".").lower()
             fname = f"{host}.{'key' if which == 'key' else 'crt'}"
             return (200, text.encode(), "application/x-pem-file",
                     {"Content-Disposition": f'attachment; filename="{fname}"', "Cache-Control": "no-store"})
         return None
 
-    def handle_post(self, path: str, content_type: str, body: bytes) -> str:
+    def handle_post(self, path: str, content_type: str, body: bytes, cookie: str = "", client: str = "") -> str:
         """Process a form submission. Return the path to redirect to."""
         ctype = (content_type or "").lower()
         if path == "/payload" and "multipart/form-data" in ctype:
             boundary = _boundary(content_type)
             fields, files = parse_multipart(body, boundary) if boundary else ({}, {})
+        else:
+            fields, files = parse_urlencoded(body), {}
+        presented = fields.get("token") or _cookie(cookie, self.COOKIE)
+        if not self._authed(presented):
+            self.store.log("denied", path, client, False)
+            return "/"
+        if path == "/payload":
             name = fields.get("name", "")
             filename, data = files.get("file", ("", b""))
             if not name and filename:
@@ -311,21 +402,28 @@ class ControlRouter:
                 weight = int(fields.get("weight", "0"))
             except ValueError:
                 weight = 0
-            self.store.add_payload(name, data, weight, _guess_type(filename))
+            err = self.store.add_payload(name, data, weight, _guess_type(filename))
+            self.store.log("payload_add", name, client, err is None)
             return "/"
-        fields = parse_urlencoded(body)
         if path == "/cert":
             host = fields.get("host", "")
-            self.store.issue(host)
+            ok = self.store.issue(host)
+            self.store.log("cert_issue", host, client, ok)
             return f"/?issued={host}" if host else "/"
         if path == "/dns":
-            self.store.add_dns(fields.get("name", ""), fields.get("address", ""))
+            name, address = fields.get("name", ""), fields.get("address", "")
+            err = self.store.add_dns(name, address)
+            self.store.log("dns_add", f"{name} -> {address}", client, err is None)
             return "/"
         if path == "/dns/delete":
-            self.store.remove_dns(fields.get("name", ""))
+            name = fields.get("name", "")
+            self.store.remove_dns(name)
+            self.store.log("dns_remove", name, client, True)
             return "/"
         if path == "/payload/delete":
-            self.store.remove_payload(fields.get("name", ""))
+            name = fields.get("name", "")
+            self.store.remove_payload(name)
+            self.store.log("payload_remove", name, client, True)
             return "/"
         return "/"
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2
+
+- Control panel access control: `--control-token TOKEN` requires the token to view the panel, download a certificate, or make any change. The token travels as a `?token=` query, an `hn_control` cookie set on first entry, or a hidden form field, and is checked in constant time. Reading a payload from `/_hn/dl/<name>` stays open so crawling bots still pick payloads up.
+- Control panel audit log: every control action (certificate issue and download, DNS add and remove, payload add and remove, and denied attempts) is written to `<state>/control/audit.log` as one JSON line each, with a UTC timestamp, the action, the target, the client address, and the result. The panel shows the most recent actions.
+- Config file: `--config FILE` reads serve options from a JSON file keyed by the long flag name with dashes as underscores (for example `control_host`, `dns_port`). Flags on the command line override the file.
+- Metrics endpoint: `GET /_hn/metrics` on the control host returns JSON with the total requests served, per-site page-view counts, and per-payload download counts, for watching a bot run.
+- Container base image now tracks the latest `python:3.15-slim` tag instead of pinning a digest, so OS and interpreter patches arrive automatically. The runtime image still drops pip and patches OS packages, keeping the image free of known vulnerabilities.
+- CI frees host port 53 before the container smoke test, so the DNS responder binds on GitHub runners that run systemd-resolved.
+
 ## 1.0.1
 
 - Container image hardened to zero known vulnerabilities: the base image is pinned by digest and its OS packages are patched, and pip is dropped from the runtime image, which clears the openssl, zstd, shadow, urllib3, msgpack, and setuptools alerts.

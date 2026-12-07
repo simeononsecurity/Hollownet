@@ -38,7 +38,8 @@ def _serve(args) -> int:
               custom_dir=Path(args.custom), random_hosts=args.random_host,
               min_latency_ms=min_latency, max_latency_ms=max_latency,
               latency_jitter_ms=args.latency_jitter_ms, latency_vary=args.latency_vary,
-              control_host=control_host, control_dir=control_dir)
+              control_host=control_host, control_dir=control_dir,
+              control_token=args.control_token)
     app.start()
     dns = None
     if args.dns_port >= 0:
@@ -194,6 +195,12 @@ def main(argv=None) -> int:
                             "certificates, DNS records, and payload hosting (default: hollownet.net)")
     serve.add_argument("--no-control", action="store_true",
                        help="turn the control panel off")
+    serve.add_argument("--control-token", metavar="TOKEN",
+                       help="require this token to view the control panel, download a certificate, "
+                            "or make any change. Reading a payload stays open for bots")
+    serve.add_argument("--config", metavar="FILE",
+                       help="JSON file of serve options, keyed by the long flag name with dashes as "
+                            "underscores (for example control_host, dns_port). Flags on the command line win")
     serve.add_argument("--quiet", action="store_true", help="no access log")
     serve.set_defaults(func=_serve)
 
@@ -270,6 +277,19 @@ def main(argv=None) -> int:
     c = sub.add_parser("catalog", help="print start URLs as JSON")
     c.set_defaults(func=lambda _a: print(json.dumps(Catalog().export(), indent=1)) or 0)
 
+    # A config file supplies serve defaults; command-line flags still win over them.
+    pre, _ = parser.parse_known_args(argv)
+    if getattr(pre, "command", None) == "serve" and getattr(pre, "config", None):
+        try:
+            cfg = json.loads(Path(pre.config).read_text())
+        except (OSError, ValueError) as error:
+            parser.error(f"--config {pre.config}: {error}")
+        reserved = {"func", "help", "command", "config"}
+        known = {a.dest for a in serve._actions} - reserved
+        unknown = set(cfg) - known
+        if unknown:
+            parser.error(f"--config has unknown keys: {', '.join(sorted(unknown))}")
+        serve.set_defaults(**{k: v for k, v in cfg.items() if k in known})
     args = parser.parse_args(argv)
     if getattr(args, "exclude", 0) is None:
         from .scrape import DEFAULT_EXCLUDE

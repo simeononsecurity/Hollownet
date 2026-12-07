@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0
+
+- First stable release. Hollownet serves a self-contained fake internet for isolated bot and malware labs: generated HTTPS sites with per-site certificates from a built-in authority, DNS for every name, operating-system connectivity checks, mirrored site packs, a routed lab under `lab/`, and an in-environment control panel for self-service certificates, DNS records, and payloads.
+- Container images publish to the GitHub Container Registry: `dev-latest` on every merge to main, a version tag on every release, and `latest` for the highest release.
+
 ## 0.8.0
 
 - In-environment control panel: a page at `hollownet.net` (set with `--control-host`, off with `--no-control`) lets anyone inside the simulation issue a certificate for any name, set a DNS record honored live by the responder, and upload a payload with a 0 to 100 download likelihood. Payload links then appear on generated pages at that rate and download from `/_hn/dl/<name>` on any host, so a crawling bot picks them up at random. The panel accepts and stores input, unlike the rest of the service; run it only on isolated lab networks.

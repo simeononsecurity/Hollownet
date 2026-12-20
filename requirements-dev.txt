@@ -3,7 +3,7 @@
 # coverage 7.17+ needs Python 3.11+, so keep a 3.10-compatible pin for 3.10.
 coverage==7.16.2; python_version < "3.11"
 coverage==7.18.0; python_version >= "3.11"
-ruff==0.17.6
+ruff==0.17.7
 bandit==1.9.4
 pip-audit==2.10.1
 playwright==1.65.3

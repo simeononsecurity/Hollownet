@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.3
+
+- Dependency updates: cryptography 51.0.1 at runtime, and the development and CI tooling refreshed to ruff 0.17.7, playwright 1.66.0, and current coverage, bandit, and pip-audit pins. The github/codeql-action steps move to 4.39.7.
+- Removed an internal lab change-plan document that held private test-cluster details and did not belong in the public repository.
+- This is the first tagged release to carry the 1.0.2 control panel work (shared token and audit log, config file, metrics endpoint), which was committed but never released. See the 1.0.2 notes below.
+
 ## 1.0.2
 
 - Control panel access control: `--control-token TOKEN` requires the token to view the panel, download a certificate, or make any change. The token travels as a `?token=` query, an `hn_control` cookie set on first entry, or a hidden form field, and is checked in constant time. Reading a payload from `/_hn/dl/<name>` stays open so crawling bots still pick payloads up.
